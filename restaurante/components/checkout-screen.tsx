@@ -8,7 +8,7 @@ import { formatCop, formatTime } from '@/lib/format';
 import { isNetworkError, retryDelay } from '@/lib/offline';
 import { ActionForm } from './form-state';
 import { SubmitButton } from './submit-button';
-import { Alert, Field, card, inputClass, primaryButton, quietButton } from './ui';
+import { Alert, Field, Select, card, inputClass, primaryButton, quietButton } from './ui';
 import { PrintBillButton } from './printer-forms';
 import { useLang, useT, useTr } from './i18n';
 
@@ -17,7 +17,7 @@ type View = Omit<Checkout, 'session' | 'payments'> & {
   payments: (Omit<Checkout['payments'][number], 'createdAt'> & { createdAt: string })[];
 };
 
-const METHOD_LABEL: Record<Method, string> = { cash: 'Efectivo', card: 'Datáfono', transfer: 'Transferencia', nequi: 'Nequi', breb: 'Bre-B' };
+const METHOD_LABEL: Record<Method, string> = { cash: 'Efectivo', card: 'Datáfono', transfer: 'Transferencia', nequi: 'Nequi', breb: 'Bre-B', credit: 'Crédito' };
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 const toInt = (value: string) => {
   const n = Number(value.replace(/[.\s$]/g, ''));
@@ -37,6 +37,7 @@ export function CheckoutScreen({
   tipsIncluded = false,
   usdRate = 3000,
   canChangeMethod = false,
+  creditCustomers = [],
 }: {
   checkout: View;
   shiftOpen: boolean;
@@ -53,6 +54,8 @@ export function CheckoutScreen({
   usdRate?: number;
   /** Dueño y administrador cambian el medio de un cobro hecho (8 nov 2026). */
   canChangeMethod?: boolean;
+  /** Clientes con cupo para cobrarles a crédito («fiado», 2 dic 2026). Vacío = no se ofrece «Crédito». */
+  creditCustomers?: { id: string; name: string; phone: string; available: number }[];
 }) {
   const c = checkout;
   const t = useT();
@@ -69,6 +72,7 @@ export function CheckoutScreen({
   const [usdOn, setUsdOn] = useState(false);
   const [usd, setUsd] = useState('');
   const [reference, setReference] = useState('');
+  const [customerId, setCustomerId] = useState('');
   const [clientKey, setClientKey] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -83,7 +87,9 @@ export function CheckoutScreen({
 
   const value = toInt(amount);
   const suggestedTip = tipFor(value, c.suggestedTipPercent);
-  const tipValue = tipOn ? (tip === '' ? suggestedTip : toInt(tip)) : 0;
+  // A crédito no se cobra propina: el cliente se lleva la cuenta y la paga después.
+  const tipValue = tipOn && method !== 'credit' ? (tip === '' ? suggestedTip : toInt(tip)) : 0;
+  const debtor = creditCustomers.find((x) => x.id === customerId);
   // Propina incluida en lo que paga el cliente (9 nov 2026, Azul Caribe): no se suma al cobro.
   const extra = tipsIncluded ? 0 : tipValue;
   const usdValue = usdOn ? toInt(usd) : 0;
@@ -130,6 +136,7 @@ export function CheckoutScreen({
         usdReceived: method === 'cash' && usdOn && usdValue ? usdValue : null,
         reference,
         clientKey,
+        customerId: method === 'credit' ? customerId : null,
       }),
     );
 
@@ -308,7 +315,9 @@ export function CheckoutScreen({
               {parts > 1 ? <p className="text-[12.5px] text-muted-foreground">{t('Cada persona paga su parte; la última paga lo que falte.')}</p> : null}
             </div>
             <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label={t('Medio de pago')}>
-              {(cashOnly ? (['cash'] as Method[]) : (Object.keys(METHOD_LABEL) as Method[])).map((m) => (
+              {(cashOnly ? (['cash'] as Method[]) : (Object.keys(METHOD_LABEL) as Method[]).filter((m) => m !== 'credit'))
+                .concat(creditCustomers.length ? (['credit'] as Method[]) : [])
+                .map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -322,7 +331,24 @@ export function CheckoutScreen({
               ))}
             </div>
             <Field label={t('Valor a pagar')} name="amount" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
-            {c.suggestedTipPercent > 0 ? (
+            {method === 'credit' ? (
+              <div className="space-y-1.5">
+                <Select id="credit-customer" label={t('¿Quién queda debiendo?')} value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+                  <option value="">{t('Escoge el cliente')}</option>
+                  {creditCustomers.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {t('{name} · disponible {amount}', { name: x.name, amount: formatCop(x.available) })}
+                    </option>
+                  ))}
+                </Select>
+                {debtor && value > debtor.available ? (
+                  <p className="text-[13px] text-[#ffb4b5]">{t('No le alcanza el cupo: le quedan {amount}.', { amount: formatCop(debtor.available) })}</p>
+                ) : (
+                  <p className="text-[12.5px] text-muted-foreground">{t('La cuenta queda en su crédito. Los abonos se reciben en Clientes.')}</p>
+                )}
+              </div>
+            ) : null}
+            {c.suggestedTipPercent > 0 && method !== 'credit' ? (
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-sm font-medium">
                 <input type="checkbox" className="size-4 accent-[#8a9bff]" checked={tipOn} onChange={(e) => setTipOn(e.target.checked)} />
@@ -490,7 +516,7 @@ function PaymentRow({
     <li className="py-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className={p.reversed ? 'line-through opacity-50' : ''}>
-          {t(METHOD_LABEL[p.method])} · {formatCop(p.amount)}
+          {t(METHOD_LABEL[p.method])}{p.customerName ? ` (${p.customerName})` : ''} · {formatCop(p.amount)}
           {p.tip ? ` + ${t('propina {amount}', { amount: formatCop(p.tip) })}` : ''}
           {p.change ? ` · ${t('vueltas {amount}', { amount: formatCop(p.change) })}` : ''}
           {p.reference ? ` · ${p.reference}` : ''}
@@ -502,7 +528,7 @@ function PaymentRow({
           <span className="rounded-full bg-destructive/15 px-2.5 py-0.5 text-[12px] text-[#ffb4b5]">{t('Reversado')}</span>
         ) : (
           <span className="flex items-center gap-3">
-            {canChangeMethod ? (
+            {canChangeMethod && p.method !== 'credit' ? (
               <button type="button" className="text-[13px] text-muted-foreground hover:text-foreground" onClick={() => setChanging(!changing)}>
                 {t('Cambiar medio')}
               </button>
@@ -527,7 +553,7 @@ function PaymentRow({
                 {t('Fue por')}
                 <select name="method" defaultValue={p.method === 'cash' ? 'transfer' : 'cash'} className={`${inputClass} mt-1`}>
                   {(Object.keys(METHOD_LABEL) as Method[])
-                    .filter((m) => m !== p.method)
+                    .filter((m) => m !== p.method && m !== 'credit')
                     .map((m) => (
                       <option key={m} value={m}>
                         {t(METHOD_LABEL[m])}

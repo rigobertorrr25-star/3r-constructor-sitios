@@ -31,6 +31,7 @@ import { getBrief } from '@/lib/brief';
 import { createReservation, requestReservation, seatReservation, updatePublicSettings, updateReservation } from '@/lib/reservations';
 import { addExpense, payExpense, voidExpense, type PurchaseLine } from '@/lib/finance';
 import { addLoss, voidLoss } from '@/lib/losses';
+import { addCreditPayment, saveCustomer, voidCreditPayment } from '@/lib/customers';
 import { itemsForPurchase, listItems, registerCount, registerPurchase, registerWaste, saveItem, saveRecipe } from '@/lib/inventory';
 import { addMovement, applyDiscount, closeShift, closeZeroBalance, correctClosing, moveCashPayment, openShift, pay, reversePayment, voidDiscount, correctMovement, changePaymentMethod, changeDayToCash, correctOpening } from '@/lib/cash';
 import { getMenu, saveCategory, setCategoryStations, saveProduct, sendOrder, setProductAvailable, voidItem, type CartLine, moveItem } from '@/lib/orders';
@@ -832,7 +833,7 @@ export async function voidDiscountAction(_prev: FormState, formData: FormData): 
 /** Cobro (no es un formulario simple: lleva su identificador para no cobrar dos veces). */
 export async function payAction(
   sessionId: string,
-  input: { method: string; amount: number; tip: number; received: number | null; reference: string; clientKey: string; usdReceived?: number | null },
+  input: { method: string; amount: number; tip: number; received: number | null; reference: string; clientKey: string; usdReceived?: number | null; customerId?: string | null },
 ): Promise<{ error?: string; change?: number | null; closed?: boolean }> {
   const staff = await requireStaff();
   try {
@@ -842,6 +843,7 @@ export async function payAction(
     revalidatePath(`/app/caja/mesa/${sessionId}`);
     revalidatePath('/app/mi-cuenta');
     revalidatePath('/app/meseros');
+    if (input.method === 'credit') revalidatePath('/app/clientes');
     return { change: result.change, closed: result.closed };
   } catch (error) {
     return { error: await messageOf(error) };
@@ -1018,6 +1020,45 @@ export async function addExpenseAction(_prev: FormState, formData: FormData): Pr
     ['/app/finanzas', '/app/caja', '/app/facturas', '/app/inventario'],
     'Gasto registrado.',
   );
+}
+
+// ───────── clientes y crédito («fiado», 2 dic 2026) ─────────
+
+export async function saveCustomerAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const id = optionalId(formData, 'id');
+  const limit = formData.has('creditLimit') ? pesos(formData, 'creditLimit') : null;
+  return run(
+    formData,
+    () =>
+      saveCustomer(staff, {
+        id,
+        name: text(formData, 'name'),
+        phone: text(formData, 'phone'),
+        document: text(formData, 'document') || null,
+        notes: text(formData, 'notes') || null,
+        creditLimit: limit === null ? null : Number.isNaN(limit) ? -1 : limit,
+      }),
+    ['/app/clientes', ...(id ? [`/app/clientes/${id}`] : [])],
+    id ? 'Cliente guardado.' : 'Cliente creado.',
+  );
+}
+
+export async function creditPaymentAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const id = text(formData, 'customerId');
+  return run(
+    formData,
+    () => addCreditPayment(staff, id, { amount: pesos(formData, 'amount'), method: text(formData, 'method'), reference: text(formData, 'reference') || null }),
+    ['/app/clientes', `/app/clientes/${id}`, '/app/caja'],
+    'Abono recibido.',
+  );
+}
+
+export async function voidCreditPaymentAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const id = text(formData, 'customerId');
+  return run(formData, () => voidCreditPayment(staff, text(formData, 'entryId'), text(formData, 'reason')), ['/app/clientes', `/app/clientes/${id}`, '/app/caja'], 'Abono anulado.');
 }
 
 /** Caja → «Pérdidas del día»: se rompió un vaso, se dañó un plato… con su valor estimado. */

@@ -55,7 +55,9 @@ export type Permission =
   | 'printers.manage'
   | 'waiters.verify'
   | 'sales.view'
-  | 'cash.correct';
+  | 'cash.correct'
+  | 'customers.view'
+  | 'credit.manage';
 
 const GRANTS: Record<Permission, Role[]> = {
   'tables.view': ['owner', 'manager', 'cashier', 'service', 'waiter'],
@@ -103,6 +105,10 @@ const GRANTS: Record<Permission, Role[]> = {
   'sales.view': ['owner', 'manager', 'cashier', 'service'],
   // Corregir un cierre de caja ya hecho (4 nov 2026: una cajera cerró sin contar toda la plata). Siempre con motivo.
   'cash.correct': ['owner', 'manager'],
+  // Clientes, su crédito («fiado») y sus puntos (2 dic 2026): los ve y les recibe abonos quien maneja la caja.
+  'customers.view': ['owner', 'manager', 'cashier'],
+  // Darle cupo de crédito a un cliente o cambiárselo: solo dueño y administrador.
+  'credit.manage': ['owner', 'manager'],
 };
 
 export const can = (role: Role, permission: Permission) => GRANTS[permission].includes(role);

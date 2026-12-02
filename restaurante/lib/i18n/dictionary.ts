@@ -8,5 +8,6 @@ import { en as gestion } from './en/gestion';
 import { en as agenda } from './en/agenda';
 import { en as carta } from './en/carta';
 import { en as meseros } from './en/meseros';
+import { en as clientes } from './en/clientes';
 
-export const EN: Record<string, string> = { ...comun, ...servidor, ...ingreso, ...salon, ...dinero, ...gestion, ...agenda, ...carta, ...meseros };
+export const EN: Record<string, string> = { ...comun, ...servidor, ...ingreso, ...salon, ...dinero, ...gestion, ...agenda, ...carta, ...meseros, ...clientes };

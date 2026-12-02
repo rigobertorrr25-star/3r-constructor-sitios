@@ -1,6 +1,7 @@
 import { notFound, redirect } from 'next/navigation';
 import { requireStaff } from '@/lib/auth';
 import { canCollectSession, getCheckout, getOpenShift, workMode } from '@/lib/cash';
+import { creditCustomers } from '@/lib/customers';
 import { formatCop } from '@/lib/format';
 import { invoiceForSession } from '@/lib/invoices';
 import { InvoiceCustomer } from '@/components/invoice-forms';
@@ -17,12 +18,13 @@ export default async function CheckoutPage({ params }: { params: Promise<{ id: s
   const { id } = await params;
   // La caja cobra cualquier mesa; en un bar sin cajero, cada mesero cobra las suyas.
   if (!can(staff.role, 'cash.operate') && !(await canCollectSession(staff, id))) redirect('/app');
-  const [checkout, shift, invoice, printBill, { cashOnly, usdRate, tipsIncluded }] = await Promise.all([
+  const [checkout, shift, invoice, printBill, { cashOnly, usdRate, tipsIncluded }, debtors] = await Promise.all([
     getCheckout(staff, id),
     getOpenShift(staff),
     invoiceForSession(staff, id),
     hasPrinter(staff, 'cashier'),
     workMode(staff.businessId),
+    creditCustomers(staff),
   ]);
   if (!checkout) notFound();
   return (
@@ -52,6 +54,7 @@ export default async function CheckoutPage({ params }: { params: Promise<{ id: s
       cashOnly={cashOnly}
       tipsIncluded={tipsIncluded}
       usdRate={usdRate}
+      creditCustomers={debtors}
     />
     </>
   );

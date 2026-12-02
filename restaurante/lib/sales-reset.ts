@@ -55,6 +55,8 @@ export async function clearSales(businessId: string, confirmName: string): Promi
     await db.query(`DELETE FROM inventory_movements WHERE business_id = $1 AND kind IN ('sale', 'void')`, [businessId]);
     await db.query(`DELETE FROM print_jobs WHERE business_id = $1`, [businessId]);
     await db.query(`DELETE FROM invoices WHERE business_id = $1 AND session_id IS NOT NULL`, [businessId]);
+    // Las ventas a crédito y los abonos de prueba (2 dic 2026): el cliente y su cupo se quedan.
+    await db.query(`DELETE FROM credit_entries WHERE business_id = $1`, [businessId]);
     // Mesas: arrastran rondas, comandas, lo pedido, descuentos y pagos.
     await db.query(`DELETE FROM table_sessions WHERE business_id = $1`, [businessId]);
     // Un gasto pagado con la plata de la caja se queda; solo pierde el enlace a la salida de caja que se borra.

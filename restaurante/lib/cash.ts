@@ -6,16 +6,18 @@ import { randomUUID } from 'node:crypto';
 import { formatCop } from './format';
 import { cashCountTotal, cleanCashCount, type CashCount } from './cash-count';
 import { pooled, query, transaction, type Db } from './db';
+import { chargeCreditInTx, voidChargeForPaymentInTx } from './customers';
 import { createInvoice, voidInvoiceFor } from './invoices';
 import { can } from './permissions';
 import { AppError, audit, hasOrders, isUuid, releaseEmptySessions, requirePermission, type Actor } from './store';
 
 // Nequi y Bre-B son medios propios desde el 2 dic 2026 (pedido de Rigoberto): se cobran, se cuadran y salen en los
 // reportes aparte de la transferencia. Una cuenta se paga en varias partes, cada una con su medio (pago mixto).
-export const METHODS = ['cash', 'card', 'transfer', 'nequi', 'breb'] as const;
+// «Crédito» (fiado, 2 dic 2026): la cuenta queda a nombre de un cliente con cupo y él la paga después con abonos.
+export const METHODS = ['cash', 'card', 'transfer', 'nequi', 'breb', 'credit'] as const;
 export const isMethod = (v: string): v is Method => (METHODS as readonly string[]).includes(v);
 export type Method = (typeof METHODS)[number];
-export const METHOD_LABEL: Record<Method, string> = { cash: 'Efectivo', card: 'Datáfono', transfer: 'Transferencia', nequi: 'Nequi', breb: 'Bre-B' };
+export const METHOD_LABEL: Record<Method, string> = { cash: 'Efectivo', card: 'Datáfono', transfer: 'Transferencia', nequi: 'Nequi', breb: 'Bre-B', credit: 'Crédito' };
 /** Medios que no son efectivo y llegan a una cuenta (banco, Nequi, Bre-B) o al datáfono. */
 export const NON_CASH: readonly Method[] = METHODS.filter((m) => m !== 'cash');
 /** Medios que se muestran siempre; los demás solo si se usaron (para no llenar el papel de renglones en cero). */
@@ -498,7 +500,7 @@ export type Checkout = {
   discounts: { id: string; amount: number; percent: number | null; reason: string; appliedBy: string; voided: boolean }[];
   discountTotal: number;
   total: number;
-  payments: { id: string; method: Method; amount: number; tip: number; received: number | null; change: number | null; reference: string | null; createdBy: string; createdAt: Date; reversed: boolean; reverseReason: string | null }[];
+  payments: { id: string; method: Method; amount: number; tip: number; received: number | null; change: number | null; reference: string | null; createdBy: string; createdAt: Date; reversed: boolean; reverseReason: string | null; customerName: string | null }[];
   paid: number;
   tips: number;
   balance: number;
@@ -528,10 +530,10 @@ async function loadCheckout(db: Db, actor: Actor, sessionId: string): Promise<Ch
          FROM session_discounts d JOIN staff s ON s.id = d.applied_by WHERE d.session_id = $1 ORDER BY d.applied_at`,
       [sessionId],
     ),
-    db.query<{ id: string; method: Method; amount: string; tip: string; received: string | null; change: string | null; reference: string | null; createdBy: string; createdAt: Date; reversed: boolean; reverseReason: string | null }>(
+    db.query<{ id: string; method: Method; amount: string; tip: string; received: string | null; change: string | null; reference: string | null; createdBy: string; createdAt: Date; reversed: boolean; reverseReason: string | null; customerName: string | null }>(
       `SELECT p.id, p.method, p.amount, p.tip, p.received, p.change_given AS change, p.reference, s.name AS "createdBy", p.created_at AS "createdAt",
-              (p.reversed_at IS NOT NULL) AS reversed, p.reverse_reason AS "reverseReason"
-         FROM payments p JOIN staff s ON s.id = p.created_by WHERE p.session_id = $1 ORDER BY p.created_at`,
+              (p.reversed_at IS NOT NULL) AS reversed, p.reverse_reason AS "reverseReason", cu.name AS "customerName"
+         FROM payments p JOIN staff s ON s.id = p.created_by LEFT JOIN customers cu ON cu.id = p.customer_id WHERE p.session_id = $1 ORDER BY p.created_at`,
       [sessionId],
     ),
   ]);
@@ -649,7 +651,7 @@ export async function voidDiscount(actor: Actor, discountId: string) {
   });
 }
 
-export type PaymentInput = { method: string; amount: number; tip?: number; received?: number | null; reference?: string; clientKey: string; usdReceived?: number | null };
+export type PaymentInput = { method: string; amount: number; tip?: number; received?: number | null; reference?: string; clientKey: string; usdReceived?: number | null; customerId?: string | null };
 
 /**
  * Registra un pago (puede ser una parte de la cuenta). Cuando la cuenta queda en cero, la mesa se cierra sola.
@@ -661,7 +663,13 @@ export async function pay(actor: Actor, sessionId: string, input: PaymentInput) 
   if (!(mode.waitersCollect && actor.role === 'waiter')) requirePermission(actor, 'cash.operate');
   if (!(METHODS as readonly string[]).includes(input.method)) throw new AppError('INVALID', 'Elige cómo paga.');
   const method = input.method as Method;
-  if (mode.cashOnly && method !== 'cash') throw new AppError('INVALID', 'Este negocio cobra solo en efectivo.');
+  // A crédito no entra plata: se permite aunque el negocio cobre solo en efectivo, pero solo a quien maneja la caja.
+  if (mode.cashOnly && method !== 'cash' && method !== 'credit') throw new AppError('INVALID', 'Este negocio cobra solo en efectivo.');
+  if (method === 'credit') {
+    requirePermission(actor, 'cash.operate');
+    if (!isUuid(input.customerId ?? '')) throw new AppError('INVALID', 'Escoge el cliente que queda debiendo.');
+    if (input.tip) throw new AppError('INVALID', 'A crédito no se cobra propina.');
+  }
   // Pago con dólares: solo en efectivo; se pasan a pesos al cambio del negocio y las vueltas salen en pesos.
   const usd = input.usdReceived ? Number(input.usdReceived) : 0;
   if (usd && (method !== 'cash' || !Number.isInteger(usd) || usd < 1 || usd > 100_000)) throw new AppError('INVALID', 'Dólares: escribe cuántos dólares entregó el cliente.');
@@ -705,6 +713,16 @@ export async function pay(actor: Actor, sessionId: string, input: PaymentInput) 
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
         [actor.businessId, actor.locationId, sessionId, shift.id, method, input.amount, tip, received, change, reference, input.clientKey, actor.id, usd || null, usdRate, included],
       );
+      if (method === 'credit') {
+        const name = await chargeCreditInTx(db, actor, { customerId: input.customerId!, paymentId: res.rows[0].id, amount: input.amount, tableNumber: session.number });
+        await db.query(`UPDATE payments SET customer_id = $2 WHERE id = $1`, [res.rows[0].id, input.customerId]);
+        await audit(db, actor, {
+          action: 'payment.create',
+          entity: 'payment',
+          entityId: res.rows[0].id,
+          summary: `Cobró ${money(input.amount)} a crédito de la mesa ${session.number}: lo debe ${name}`,
+        });
+      } else
       await audit(db, actor, {
         action: 'payment.create',
         entity: 'payment',
@@ -784,6 +802,8 @@ export async function reversePayment(actor: Actor, paymentId: string, reason: st
       }
     }
     await db.query(`UPDATE payments SET reversed_at = now(), reversed_by = $2, reverse_reason = $3 WHERE id = $1`, [paymentId, actor.id, why]);
+    // Un cobro a crédito reversado ya no es deuda del cliente (2 dic 2026).
+    if (p.method === 'credit') await voidChargeForPaymentInTx(db, actor, paymentId, why);
     await audit(db, actor, {
       action: 'payment.reverse',
       entity: 'payment',
@@ -834,7 +854,7 @@ export async function openShiftCashPayments(actor: Actor): Promise<CashPayment[]
  */
 export async function moveCashPayment(actor: Actor, paymentId: string, input: { method: string; amount: number }) {
   requirePermission(actor, 'cash.operate');
-  if (!isMethod(input.method) || input.method === 'cash') throw new AppError('INVALID', 'Elige transferencia o datáfono.');
+  if (!isMethod(input.method) || input.method === 'cash' || input.method === 'credit') throw new AppError('INVALID', 'Elige transferencia o datáfono.');
   const method = input.method;
   requireAmount(input.amount, 'Valor');
   if (!isUuid(paymentId)) throw new AppError('NOT_FOUND', 'No encontramos ese cobro.');
@@ -977,6 +997,8 @@ export async function changePaymentMethod(actor: Actor, paymentId: string, metho
     if (p.reversed) throw new AppError('CONFLICT', 'Ese pago está reversado.');
     if (p.usd) throw new AppError('CONFLICT', 'Ese cobro se hizo con dólares: no se le cambia el medio.');
     if (p.method === to) throw new AppError('INVALID', 'El pago ya está en ese medio.');
+    // Un cobro a crédito tiene su deuda en la cuenta del cliente: se reversa y se cobra otra vez (2 dic 2026).
+    if (p.method === 'credit' || to === 'credit') throw new AppError('CONFLICT', 'Un cobro a crédito no cambia de medio: revérsalo y cóbralo otra vez.');
     const tip = Number(p.tip);
     // Con la propina incluida en lo cobrado (9 nov 2026), la venta es lo cobrado menos la propina.
     const amount = Number(p.amount) - (p.tipIncluded ? tip : 0);
@@ -1003,7 +1025,7 @@ export async function changeDayToCash(actor: Actor, date: string) {
   const shifts = await dayShifts(actor, date);
   if (!shifts.length) throw new AppError('NOT_FOUND', 'Ese día no hubo caja.');
   const rows = await query<{ id: string }>(
-    `SELECT id FROM payments WHERE shift_id = ANY($1::uuid[]) AND method <> 'cash' AND reversed_at IS NULL AND usd_received IS NULL`,
+    `SELECT id FROM payments WHERE shift_id = ANY($1::uuid[]) AND method NOT IN ('cash', 'credit') AND reversed_at IS NULL AND usd_received IS NULL`,
     [shifts.map((s) => s.shift.id)],
   );
   for (const r of rows) await changePaymentMethod(actor, r.id, 'cash');

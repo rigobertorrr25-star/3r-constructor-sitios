@@ -42,7 +42,7 @@ export async function updateWorkMode(actor: Actor, input: { waitersCollect: bool
       const moved = await db.query<{ id: string }>(
         `UPDATE payments p SET method = 'cash', received = p.amount + p.tip, change_given = 0
            FROM cash_shifts c
-          WHERE p.shift_id = c.id AND c.closed_at IS NULL AND p.business_id = $1 AND p.method <> 'cash' AND p.reversed_at IS NULL
+          WHERE p.shift_id = c.id AND c.closed_at IS NULL AND p.business_id = $1 AND p.method NOT IN ('cash', 'credit') AND p.reversed_at IS NULL
           RETURNING p.id`,
         [actor.businessId],
       );

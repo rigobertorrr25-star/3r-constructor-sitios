@@ -705,6 +705,36 @@ ALTER TABLE print_jobs ADD CONSTRAINT print_jobs_kind_check CHECK (kind IN ('com
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS print_token_hash VARCHAR(64);
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS print_agent_seen_at TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_print_token ON locations (print_token_hash) WHERE print_token_hash IS NOT NULL;
+
+-- ───────── crédito a clientes («fiado», 2 dic 2026, pedido de Rigoberto) ─────────
+
+-- Cupo de crédito de cada cliente (0 = no tiene crédito). Lo pone el dueño o el administrador.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS credit_limit BIGINT NOT NULL DEFAULT 0 CHECK (credit_limit >= 0);
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS notes VARCHAR(200);
+-- Un cobro «a crédito» (method = 'credit') queda a nombre del cliente que se lleva la deuda.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS customer_id UUID REFERENCES customers(id);
+-- Libro de la cuenta de cada cliente: charge = lo que quedó debiendo (una cuenta cobrada a crédito), payment = un abono.
+-- El saldo es la suma. Nada se borra: un abono equivocado o un cobro reversado se anula con motivo.
+CREATE TABLE IF NOT EXISTS credit_entries (
+  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id      UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  location_id      UUID NOT NULL REFERENCES locations(id) ON DELETE CASCADE,
+  customer_id      UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  kind             VARCHAR(8) NOT NULL CHECK (kind IN ('charge', 'payment')),
+  amount           BIGINT NOT NULL CHECK (amount > 0),
+  method           VARCHAR(10),
+  reference        VARCHAR(60),
+  payment_id       UUID REFERENCES payments(id) ON DELETE CASCADE,
+  cash_movement_id UUID REFERENCES cash_movements(id) ON DELETE SET NULL,
+  note             VARCHAR(200),
+  created_by       UUID NOT NULL REFERENCES staff(id),
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  voided_at        TIMESTAMPTZ,
+  voided_by        UUID REFERENCES staff(id),
+  void_reason      VARCHAR(300)
+);
+CREATE INDEX IF NOT EXISTS idx_credit_entries_customer ON credit_entries (customer_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_credit_entries_business ON credit_entries (business_id, created_at);
 `;
 
 // En desarrollo, Next recarga los módulos: el pool se guarda en globalThis para no abrir conexiones de más.

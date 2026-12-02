@@ -7,7 +7,7 @@ import type { Lang, T } from '@/lib/i18n';
 import type { WaiterAccount, WaiterClosing, WaiterTable } from '@/lib/waiters';
 import { card } from './ui';
 
-const METHOD_TONE = { cash: 'text-[#9df0c6]', card: 'text-[#b9c4ff]', transfer: 'text-[#ffc6ec]', nequi: 'text-[#e7b8ff]', breb: 'text-[#ffd9a8]' } as const;
+const METHOD_TONE = { cash: 'text-[#9df0c6]', card: 'text-[#b9c4ff]', transfer: 'text-[#ffc6ec]', nequi: 'text-[#e7b8ff]', breb: 'text-[#ffd9a8]', credit: 'text-[#ffb4b5]' } as const;
 
 function MethodTiles({ byMethod, t }: { byMethod: WaiterAccount['byMethod']; t: T }) {
   return (
