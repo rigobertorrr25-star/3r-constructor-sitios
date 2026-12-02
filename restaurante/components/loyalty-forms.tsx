@@ -21,7 +21,7 @@ export function LoyaltyPanel({ sessionId, data, closed, balance }: { sessionId: 
   const { settings, customer } = data;
   const preview = settings.every ? Math.floor(balance / settings.every) : 0;
   return (
-    <section className={`${card} mb-5 space-y-3 !p-4 text-[14.5px]`}>
+    <section className={`${card} mt-5 space-y-3 !p-4 text-[14.5px]`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="font-display text-[17px] font-bold">{t('Puntos del cliente')}</h2>
         <span className="text-[13px] text-muted-foreground">

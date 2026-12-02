@@ -282,6 +282,22 @@ todo con la misma tecnología de la asistencia, para varios negocios a la vez de
 - **Lo que falta:** el envío a la DIAN. Se hace por un proveedor tecnológico (Alegra, Siigo u otro) con sus llaves; hay que
   elegirlo y conectar su API. Mientras tanto las facturas quedan "pendientes".
 
+## Clientes, crédito, puntos, combos, lotes y descargas (2 dic 2026)
+
+- **Medios de pago:** efectivo, datáfono, transferencia, **Nequi**, **Bre-B** y **Crédito**. Una cuenta se puede pagar
+  con varios medios a la vez (cada parte con el suyo). Nequi y Bre-B salen aparte en Caja, cuadres, papel, PDF y Excel.
+- **Clientes** (`/app/clientes`, dueño, administrador y cajera): cupo de crédito (lo pone el dueño o el administrador),
+  lo que debe cada cliente, extracto con saldo, abonos (en efectivo entran a la caja abierta) y descargas para Excel de la
+  cartera y del extracto. Al cobrar, «Crédito» deja la cuenta a nombre del cliente sin pasar su cupo.
+- **Puntos de fidelidad:** el dueño define cada cuántos pesos se gana 1 punto y cuánto vale. En el cobro se anota el
+  cliente por teléfono; gana puntos al pagar y los canjea como descuento. Aparte de la tarjeta de sellos.
+- **Combos** (Carta → «Volver combo»): un producto que agrupa otros. Al pedirlo, cada producto sale en la comanda de su
+  estación, descuenta su receta y lleva su parte del precio del combo.
+- **Lotes y vencimiento:** cada compra del inventario puede llevar lote y fecha de vencimiento. Inventario y Tablero
+  avisan lo vencido y lo que se vence en 7 días; lo vencido se da de baja como merma.
+- **Descargas para Excel (CSV):** en Finanzas, ventas, ventas por producto, cajas y gastos del periodo; en Inventario,
+  las existencias.
+
 ## Publicarla (una sola vez)
 
 1. **Base de datos (Neon):** crea una base nueva, aparte de la tienda y de la asistencia (por ejemplo un proyecto o base

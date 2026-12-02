@@ -41,10 +41,6 @@ export default async function CheckoutPage({ params }: { params: Promise<{ id: s
         {invoice.status === 'pending' ? <InvoiceCustomer invoiceId={invoice.id} sessionId={id} /> : null}
       </section>
     ) : null}
-    {/* Puntos de fidelidad (2 dic 2026): solo si el negocio los tiene prendidos. */}
-    {loyalty && (loyalty.settings.every || loyalty.settings.value) ? (
-      <LoyaltyPanel sessionId={id} data={loyalty} closed={checkout.session.status === 'closed'} balance={checkout.balance} />
-    ) : null}
     <CheckoutScreen
       checkout={{
         ...checkout,
@@ -63,6 +59,11 @@ export default async function CheckoutPage({ params }: { params: Promise<{ id: s
       usdRate={usdRate}
       creditCustomers={debtors}
     />
+    {/* Puntos de fidelidad (2 dic 2026): solo si el negocio los tiene prendidos. */}
+    {loyalty && (loyalty.settings.every || loyalty.settings.value) ? (
+      <LoyaltyPanel sessionId={id} data={loyalty} closed={checkout.session.status === 'closed'} balance={checkout.balance} />
+    ) : null}
+
     </>
   );
 }

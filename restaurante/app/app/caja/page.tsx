@@ -111,7 +111,7 @@ export default async function CashPage() {
                 : [
                     `${t('Efectivo')}: ${formatCop(s.byMethod.cash.tip)} · ${t('ya está en la caja')}`,
                     ...shownMethods(s.byMethod)
-                      .filter((m) => m !== 'cash')
+                      .filter((m) => m !== 'cash' && m !== 'credit')
                       .map((m) => `${t(METHOD_LABEL[m])}: ${formatCop(s.byMethod[m].tip)} · ${t('se saca de la caja')}`),
                     t('Se entrega toda a los meseros.'),
                   ]
@@ -164,7 +164,7 @@ export default async function CashPage() {
               </p>
               {nonCashTip(s.byMethod) ? (
                 <p className="text-[13.5px] text-muted-foreground">
-                  {t('Efectivo {cash} + datáfono y transferencia {other} (esta parte también sale de la caja).', {
+                  {t('Efectivo {cash} + otros medios {other} (esta parte también sale de la caja).', {
                     cash: formatCop(s.byMethod.cash.tip),
                     other: formatCop(nonCashTip(s.byMethod)),
                   })}

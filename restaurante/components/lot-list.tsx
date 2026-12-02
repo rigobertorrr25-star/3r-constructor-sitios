@@ -20,10 +20,14 @@ export function LotList({ lots, t, lang, canDiscard, showItem = true }: { lots: 
               {l.lotCode ? <span className="text-muted-foreground"> · {t('lote {code}', { code: l.lotCode })}</span> : null}
               <span className={`block text-[13px] ${tone}`}>
                 {expired
-                  ? t('Se venció el {date} (hace {n} días)', { date: shortDate(l.expiresOn, lang), n: -l.daysLeft })
+                  ? l.daysLeft === -1
+                    ? t('Se venció el {date} (ayer)', { date: shortDate(l.expiresOn, lang) })
+                    : t('Se venció el {date} (hace {n} días)', { date: shortDate(l.expiresOn, lang), n: -l.daysLeft })
                   : l.daysLeft === 0
                     ? t('Se vence hoy')
-                    : t('Vence el {date} (en {n} días)', { date: shortDate(l.expiresOn, lang), n: l.daysLeft })}
+                    : l.daysLeft === 1
+                      ? t('Vence el {date} (mañana)', { date: shortDate(l.expiresOn, lang) })
+                      : t('Vence el {date} (en {n} días)', { date: shortDate(l.expiresOn, lang), n: l.daysLeft })}
               </span>
             </span>
             {canDiscard && expired ? <DiscardLotButton lotId={l.id} /> : null}

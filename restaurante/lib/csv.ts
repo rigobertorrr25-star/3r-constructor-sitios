@@ -19,7 +19,8 @@ export function toCsv(head: string[], rows: CsvValue[][], lang: Lang = 'es') {
 
 /** Respuesta de descarga con el nombre de archivo (sin caracteres raros). */
 export function csvResponse(filename: string, body: string) {
-  const safe = filename.replace(/[^\w.-]+/g, '-');
+  // Sin tildes ni eñes (algunos navegadores las dañan en el nombre): «Ana Pérez» → «Ana-Perez».
+  const safe = filename.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '-');
   return new Response(body, {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',

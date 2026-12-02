@@ -200,4 +200,8 @@ export const en: Record<string, string> = {
   'Puntos de fidelidad: 1 punto por cada {every}; un punto vale {value}': 'Loyalty points: 1 point per {every}; one point is worth {value}',
   'Apagó los puntos de fidelidad': 'Turned off loyalty points',
   'Puntos de fidelidad: {n} de {name}': 'Loyalty points: {n} from {name}',
+  'Efectivo {cash} + otros medios {other} (esta parte también sale de la caja).': 'Cash {cash} + other methods {other} (this part also comes out of the drawer).',
+  'Se venció el {date} (ayer)': 'Expired on {date} (yesterday)',
+  'Vence el {date} (mañana)': 'Expires on {date} (tomorrow)',
+  mañana: 'tomorrow',
 };

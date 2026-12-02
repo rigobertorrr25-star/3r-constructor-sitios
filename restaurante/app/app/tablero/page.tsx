@@ -210,7 +210,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                   <li key={l.id} className="flex justify-between gap-3">
                     <span>{l.itemName}</span>
                     <span className={l.daysLeft < 0 ? 'text-[#ffb4b5]' : 'text-warning'}>
-                      {l.daysLeft < 0 ? t('vencido') : l.daysLeft === 0 ? t('hoy') : t('en {n} días', { n: l.daysLeft })} · {tr(lang, formatQuantity(l.remaining, l.unit, l.bottleSize))}
+                      {l.daysLeft < 0 ? t('vencido') : l.daysLeft === 0 ? t('hoy') : l.daysLeft === 1 ? t('mañana') : t('en {n} días', { n: l.daysLeft })} · {tr(lang, formatQuantity(l.remaining, l.unit, l.bottleSize))}
                     </span>
                   </li>
                 ))}
