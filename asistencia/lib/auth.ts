@@ -9,7 +9,8 @@ export const SESSION_COOKIE = 'asistencia_sesion';
 const SESSION_DAYS = 30;
 
 /** Quién está viendo el panel. */
-export type Viewer = { role: 'admin' } | { role: 'manager'; id: string; businessId: string; name: string };
+/** `canGym`: el jefe también maneja el gimnasio de su negocio (recepción, entrenador). */
+export type Viewer = { role: 'admin' } | { role: 'manager'; id: string; businessId: string; name: string; canGym: boolean };
 
 /** Sujeto de la sesión: "admin" o "m-{id del jefe}". */
 export type SessionSubject = 'admin' | `m-${string}`;
@@ -53,7 +54,7 @@ export async function getViewer(): Promise<Viewer | null> {
   if (!subject) return null;
   if (subject === 'admin') return { role: 'admin' };
   const manager = await getManager(subject.slice(2));
-  return manager ? { role: 'manager', id: manager.id, businessId: manager.businessId, name: manager.name } : null;
+  return manager ? { role: 'manager', id: manager.id, businessId: manager.businessId, name: manager.name, canGym: manager.canGym } : null;
 }
 
 /** Para páginas que ven el administrador y los jefes: sin sesión, al ingreso. */
@@ -67,6 +68,17 @@ export async function requireViewer(): Promise<Viewer> {
 export async function requireAdmin() {
   const viewer = await requireViewer();
   if (viewer.role !== 'admin') redirect(`/panel/${viewer.businessId}`);
+}
+
+/** Si quien ve puede manejar el gimnasio de este negocio: el administrador, o un jefe de ese negocio con el permiso. */
+export const canManageGym = (viewer: Viewer, businessId: string) =>
+  viewer.role === 'admin' || (viewer.businessId === businessId && viewer.canGym);
+
+/** Para lo que cambia el gimnasio: administrador, o jefe del negocio con permiso. Si no, vuelve a su reporte. */
+export async function requireGymManager(businessId: string): Promise<Viewer> {
+  const viewer = await requireViewer();
+  if (!canManageGym(viewer, businessId)) redirect(viewer.role === 'manager' ? `/panel/${viewer.businessId}` : '/panel');
+  return viewer;
 }
 
 /** Si quien ve puede abrir el reporte de este negocio. */

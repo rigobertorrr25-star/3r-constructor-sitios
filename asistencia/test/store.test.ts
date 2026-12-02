@@ -160,7 +160,7 @@ describe('asistencia con base de datos', { skip: url ? false : 'sin TEST_DATABAS
     await assert.rejects(store.createManager(businessId, { name: 'Otro', password: 'boss-password-1' }, 'admin-pass'), { code: 'INVALID' }, 'clave repetida');
 
     const found = await store.findManagerByPassword('boss-password-1');
-    assert.deepEqual(found, { id, businessId, name: 'John Smith' });
+    assert.deepEqual(found, { id, businessId, name: 'John Smith', canGym: false });
     assert.equal(await store.findManagerByPassword('no-es'), null);
     assert.deepEqual((await store.getManager(id))?.businessId, businessId);
     assert.deepEqual((await store.listManagers(businessId)).map((m) => m.name), ['John Smith']);

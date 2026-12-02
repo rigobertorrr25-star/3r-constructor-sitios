@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { LangSwitch } from '@/components/lang-switch';
@@ -14,7 +15,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t(await getLang(), 'punchTitle') };
 }
 
-function Shell({ title, lang, children }: { title: string; lang: Lang; children: ReactNode }) {
+function Shell({ title, lang, children, extra }: { title: string; lang: Lang; children: ReactNode; extra?: ReactNode }) {
   return (
     <main className="relative flex min-h-dvh flex-col items-center px-4 pt-16 pb-12" style={{ backgroundImage: 'var(--gradient-hero)' }}>
       <LangSwitch lang={lang} className="absolute top-4 right-4" />
@@ -27,6 +28,7 @@ function Shell({ title, lang, children }: { title: string; lang: Lang; children:
           </p>
         </div>
       </header>
+      {extra}
       <div className={`${card} w-full max-w-[420px]`}>{children}</div>
       <p className="mt-6 max-w-[420px] text-center text-[11.5px] text-white/55">{t(lang, 'avatarCredit')}</p>
       <LegalLinks lang={lang} className="mt-2 text-white/70" />
@@ -54,7 +56,7 @@ export default async function PunchPage({
   const lang = await getLang();
 
   // notFound() se llama fuera del try: por dentro lanza un error propio de Next que el catch atraparía.
-  let business: { name: string } | null = null;
+  let business: { name: string; gymMode: boolean } | null = null;
   let screen: Awaited<ReturnType<typeof getPunchScreen>> | null = null;
   let problem: 'expired' | 'offline' | null = null;
   try {
@@ -84,8 +86,17 @@ export default async function PunchPage({
     );
   }
   if (!screen) return <Shell title={business.name} lang={lang}>{scanAgain(lang)}</Shell>;
+  // Modo gimnasio: los socios escanean el mismo QR y entran con su código.
+  const memberLink = business.gymMode ? (
+    <Link
+      href={`/marcar/${encodeURIComponent(slug)}/socio?c=${encodeURIComponent(code)}`}
+      className="mb-4 w-full max-w-[420px] rounded-3xl border border-white/25 bg-white/10 px-5 py-4 text-center text-[16px] font-medium text-white transition hover:bg-white/20"
+    >
+      {t(lang, 'gymImMember')}
+    </Link>
+  ) : null;
   return (
-    <Shell title={screen.name} lang={lang}>
+    <Shell title={screen.name} lang={lang} extra={memberLink}>
       <PunchForm slug={slug} code={code} employees={screen.employees} lang={lang} />
     </Shell>
   );

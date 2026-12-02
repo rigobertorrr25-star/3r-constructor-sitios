@@ -69,6 +69,113 @@ CREATE TABLE IF NOT EXISTS record_changes (
   before     JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ───────── Modo gimnasio (2 dic 2026) ─────────
+-- Se activa por negocio; apagado (lo normal) no cambia nada de la asistencia de empleados.
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS gym_mode BOOLEAN NOT NULL DEFAULT FALSE;
+-- Un jefe con este permiso maneja el gimnasio de su negocio (socios, pagos, rutinas); sin él, solo ve el reporte.
+ALTER TABLE managers ADD COLUMN IF NOT EXISTS can_gym BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Socios (clientes del gimnasio), aparte de los empleados.
+CREATE TABLE IF NOT EXISTS gym_members (
+  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id    UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  name           VARCHAR(120) NOT NULL,
+  phone          VARCHAR(30),
+  document       VARCHAR(30),
+  birth_date     DATE,
+  -- muscle | fat | strength | endurance | health | other
+  goal           VARCHAR(20),
+  notes          VARCHAR(1000),
+  -- Foto opcional, ya achicada en el navegador (JPEG en data URL, máx. ~200 KB).
+  photo          TEXT,
+  -- Código numérico para entrar en recepción (4 a 8 cifras, único en el negocio).
+  access_code    VARCHAR(8) NOT NULL,
+  -- Enlace secreto de su página en el celular: /socio/{portal_token}.
+  portal_token   VARCHAR(64) NOT NULL UNIQUE,
+  avatar_variant INT NOT NULL DEFAULT 0,
+  avatar_gender  CHAR(1),
+  is_active      BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (business_id, access_code)
+);
+
+-- Planes del gimnasio: mensual (30 días), trimestral (90), por días (ticketera: N entradas en X días)…
+CREATE TABLE IF NOT EXISTS gym_plans (
+  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id   UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  name          VARCHAR(80) NOT NULL,
+  duration_days INT NOT NULL,
+  price_cop     INT NOT NULL,
+  -- Entradas incluidas; vacío = ilimitadas.
+  visits        INT,
+  is_active     BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Cada membresía vendida: copia nombre, precio y entradas del plan (si el plan cambia después, esta no cambia).
+CREATE TABLE IF NOT EXISTS gym_memberships (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  member_id   UUID NOT NULL REFERENCES gym_members(id) ON DELETE CASCADE,
+  plan_id     UUID REFERENCES gym_plans(id) ON DELETE SET NULL,
+  plan_name   VARCHAR(80) NOT NULL,
+  price_cop   INT NOT NULL,
+  visits      INT,
+  starts_on   DATE NOT NULL,
+  ends_on     DATE NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_gym_memberships_member ON gym_memberships (member_id, ends_on);
+
+-- Pagos de membresía.
+CREATE TABLE IF NOT EXISTS gym_payments (
+  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id   UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  member_id     UUID NOT NULL REFERENCES gym_members(id) ON DELETE CASCADE,
+  membership_id UUID REFERENCES gym_memberships(id) ON DELETE SET NULL,
+  amount_cop    INT NOT NULL,
+  -- cash | nequi | transfer | card
+  method        VARCHAR(20) NOT NULL,
+  paid_on       DATE NOT NULL,
+  note          VARCHAR(200),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_gym_payments_business ON gym_payments (business_id, paid_on);
+
+-- Entradas de socios en recepción. También quedan los intentos con la membresía vencida (allowed = false).
+CREATE TABLE IF NOT EXISTS gym_checkins (
+  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id   UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  member_id     UUID NOT NULL REFERENCES gym_members(id) ON DELETE CASCADE,
+  membership_id UUID REFERENCES gym_memberships(id) ON DELETE SET NULL,
+  at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+  allowed       BOOLEAN NOT NULL,
+  -- ok | expiring | expired | pending | none
+  status        VARCHAR(12) NOT NULL,
+  -- reception (teclado de la tablet) | phone (QR en su celular)
+  source        VARCHAR(12) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gym_checkins_business_at ON gym_checkins (business_id, at);
+CREATE INDEX IF NOT EXISTS idx_gym_checkins_member_at ON gym_checkins (member_id, at);
+
+-- Rutinas que arma el entrenador: [{"name":"Sentadilla","sets":4,"reps":"10-12","rest":90,"notes":""}, …]
+CREATE TABLE IF NOT EXISTS gym_routines (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  name        VARCHAR(80) NOT NULL,
+  notes       VARCHAR(500),
+  exercises   JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Qué rutina le toca a cada socio cada día de la semana (1 = lunes … 7 = domingo).
+CREATE TABLE IF NOT EXISTS gym_member_routines (
+  member_id  UUID NOT NULL REFERENCES gym_members(id) ON DELETE CASCADE,
+  weekday    SMALLINT NOT NULL CHECK (weekday BETWEEN 1 AND 7),
+  routine_id UUID NOT NULL REFERENCES gym_routines(id) ON DELETE CASCADE,
+  PRIMARY KEY (member_id, weekday)
+);
 `;
 
 // En desarrollo, Next recarga los módulos: el pool se guarda en globalThis para no abrir conexiones de más.

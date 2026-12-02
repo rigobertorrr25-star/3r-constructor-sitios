@@ -38,6 +38,8 @@ export type AttendanceBusiness = {
   isActive: boolean;
   /** Turnos del negocio; el de cada jornada se deduce de la hora de llegada. */
   shifts: Shift[];
+  /** Modo gimnasio encendido (socios, membresías, rutinas). */
+  gymMode: boolean;
   employees: AttendanceEmployee[];
 };
 
@@ -177,9 +179,9 @@ export async function getPunchScreen(slug: string, code: string, now = new Date(
   };
 }
 
-export async function getPublicBusiness(slug: string): Promise<{ name: string } | null> {
-  const [business] = await query<{ name: string }>('SELECT name FROM businesses WHERE slug = $1 AND is_active', [slug]);
-  return business ?? null;
+export async function getPublicBusiness(slug: string): Promise<{ name: string; gymMode: boolean } | null> {
+  const [business] = await query<{ name: string; gym_mode: boolean }>('SELECT name, gym_mode FROM businesses WHERE slug = $1 AND is_active', [slug]);
+  return business ? { name: business.name, gymMode: business.gym_mode } : null;
 }
 
 /**
@@ -277,8 +279,8 @@ export async function listBusinesses(): Promise<AttendanceBusinessSummary[]> {
 
 export async function getBusiness(id: string): Promise<AttendanceBusiness | null> {
   if (!isUuid(id)) return null;
-  const [business] = await query<{ id: string; name: string; slug: string; kiosk_secret: string; is_active: boolean; shifts: Shift[] }>(
-    'SELECT id, name, slug, kiosk_secret, is_active, shifts FROM businesses WHERE id = $1',
+  const [business] = await query<{ id: string; name: string; slug: string; kiosk_secret: string; is_active: boolean; shifts: Shift[]; gym_mode: boolean }>(
+    'SELECT id, name, slug, kiosk_secret, is_active, shifts, gym_mode FROM businesses WHERE id = $1',
     [id],
   );
   if (!business) return null;
@@ -293,6 +295,7 @@ export async function getBusiness(id: string): Promise<AttendanceBusiness | null
     kioskSecret: business.kiosk_secret,
     isActive: business.is_active,
     shifts: business.shifts,
+    gymMode: business.gym_mode,
     employees: employees.map((e) => ({
       id: e.id,
       name: e.name,
@@ -501,36 +504,37 @@ export async function deleteRecord(businessId: string, recordId: string) {
 
 // ───────── jefes (solo lectura) ─────────
 
-export type Manager = { id: string; businessId: string; name: string };
+/** `canGym`: además del reporte, maneja el gimnasio de su negocio (socios, pagos, rutinas). */
+export type Manager = { id: string; businessId: string; name: string; canGym: boolean };
 
 const MIN_MANAGER_PASSWORD = 8;
 
 export async function listManagers(businessId: string): Promise<Manager[]> {
   if (!isUuid(businessId)) return [];
-  const rows = await query<{ id: string; business_id: string; name: string }>(
-    'SELECT id, business_id, name FROM managers WHERE business_id = $1 ORDER BY name',
+  const rows = await query<{ id: string; business_id: string; name: string; can_gym: boolean }>(
+    'SELECT id, business_id, name, can_gym FROM managers WHERE business_id = $1 ORDER BY name',
     [businessId],
   );
-  return rows.map((r) => ({ id: r.id, businessId: r.business_id, name: r.name }));
+  return rows.map((r) => ({ id: r.id, businessId: r.business_id, name: r.name, canGym: r.can_gym }));
 }
 
 export async function getManager(id: string): Promise<Manager | null> {
   if (!isUuid(id)) return null;
-  const [row] = await query<{ id: string; business_id: string; name: string }>(
-    'SELECT m.id, m.business_id, m.name FROM managers m JOIN businesses b ON b.id = m.business_id WHERE m.id = $1 AND b.is_active',
+  const [row] = await query<{ id: string; business_id: string; name: string; can_gym: boolean }>(
+    'SELECT m.id, m.business_id, m.name, m.can_gym FROM managers m JOIN businesses b ON b.id = m.business_id WHERE m.id = $1 AND b.is_active',
     [id],
   );
-  return row ? { id: row.id, businessId: row.business_id, name: row.name } : null;
+  return row ? { id: row.id, businessId: row.business_id, name: row.name, canGym: row.can_gym } : null;
 }
 
 /** El jefe dueño de esta clave, si hay uno (son pocos: se revisan todos). */
 export async function findManagerByPassword(password: string): Promise<Manager | null> {
   if (!password) return null;
-  const rows = await query<{ id: string; business_id: string; name: string; password_hash: string }>(
-    'SELECT m.id, m.business_id, m.name, m.password_hash FROM managers m JOIN businesses b ON b.id = m.business_id WHERE b.is_active',
+  const rows = await query<{ id: string; business_id: string; name: string; password_hash: string; can_gym: boolean }>(
+    'SELECT m.id, m.business_id, m.name, m.password_hash, m.can_gym FROM managers m JOIN businesses b ON b.id = m.business_id WHERE b.is_active',
   );
   for (const row of rows) {
-    if (await verifyPassword(password, row.password_hash)) return { id: row.id, businessId: row.business_id, name: row.name };
+    if (await verifyPassword(password, row.password_hash)) return { id: row.id, businessId: row.business_id, name: row.name, canGym: row.can_gym };
   }
   return null;
 }
@@ -539,7 +543,7 @@ export async function findManagerByPassword(password: string): Promise<Manager |
  * Crea el acceso de un jefe. La clave identifica a quien entra, así que no puede repetir la del
  * administrador ni la de otro jefe.
  */
-export async function createManager(businessId: string, input: { name: string; password: string }, adminPassword: string) {
+export async function createManager(businessId: string, input: { name: string; password: string; canGym?: boolean }, adminPassword: string) {
   if (!(await getBusiness(businessId))) throw new AppError('NOT_FOUND', 'errBusinessNotFound');
   const name = cleanName(input.name, 'errManagerName');
   const password = input.password;
@@ -549,12 +553,20 @@ export async function createManager(businessId: string, input: { name: string; p
   for (const row of all) {
     if (await verifyPassword(password, row.password_hash)) throw new AppError('INVALID', 'errPasswordInUse');
   }
-  const [row] = await query<{ id: string }>('INSERT INTO managers (business_id, name, password_hash) VALUES ($1, $2, $3) RETURNING id', [
+  const [row] = await query<{ id: string }>('INSERT INTO managers (business_id, name, password_hash, can_gym) VALUES ($1, $2, $3, $4) RETURNING id', [
     businessId,
     name,
     await hashPassword(password),
+    input.canGym ?? false,
   ]);
   return row.id;
+}
+
+/** Dar o quitar a un jefe el permiso de manejar el gimnasio de su negocio. */
+export async function setManagerGym(businessId: string, managerId: string, canGym: boolean) {
+  if (!isUuid(businessId) || !isUuid(managerId)) throw new AppError('NOT_FOUND', 'errManagerNotFound');
+  const rows = await query('UPDATE managers SET can_gym = $1 WHERE id = $2 AND business_id = $3 RETURNING id', [canGym, managerId, businessId]);
+  if (rows.length === 0) throw new AppError('NOT_FOUND', 'errManagerNotFound');
 }
 
 /** Quita el acceso: el jefe queda fuera de inmediato (la sesión se revisa en cada visita). */

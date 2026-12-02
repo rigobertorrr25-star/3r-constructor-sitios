@@ -227,7 +227,7 @@ export function RecordEditor({ businessId, record, lang }: { businessId: string;
 }
 
 /** Dar acceso de solo lectura a un jefe: nombre y una clave que el administrador le entrega. */
-export function ManagerForm({ businessId, lang, signInUrl }: { businessId: string; lang: Lang; signInUrl: string }) {
+export function ManagerForm({ businessId, lang, signInUrl, gymMode = false }: { businessId: string; lang: Lang; signInUrl: string; gymMode?: boolean }) {
   const [state, action] = useActionState(createManagerAction, undefined);
   return (
     <form key={`manager-${state?.ok ?? 0}`} action={action} className="space-y-4">
@@ -243,6 +243,7 @@ export function ManagerForm({ businessId, lang, signInUrl }: { businessId: strin
         autoComplete="off"
         hint={t(lang, 'managerPasswordHint')}
       />
+      {gymMode ? <CheckField label={t(lang, 'gymManagerCheck')} name="canGym" hint={t(lang, 'gymManagerCheckHint')} defaultChecked={state?.values?.canGym === 'on'} /> : null}
       {state?.error ? <Alert>{state.error}</Alert> : null}
       {state?.ok ? <Alert tone="ok">{t(lang, 'managerAdded', { url: signInUrl })}</Alert> : null}
       <SubmitButton pendingText={t(lang, 'saving')}>{t(lang, 'addManager')}</SubmitButton>

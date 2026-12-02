@@ -5,8 +5,9 @@ import { notFound } from 'next/navigation';
 import { AddRecordForm, AvatarControls, DeleteManagerButton, EmployeeForm, KioskLink, ManagerForm, RecordEditor, ResetPinButton, ShiftsForm } from '@/components/panel-forms';
 import { AutoRefresh } from '@/components/auto-refresh';
 import { card, darkButton, glassDark, quietButton } from '@/components/ui';
-import { AlarmClock, BarChart3, CalendarCheck, Clock3, DoorOpen, Download, QrCode, ShieldCheck, Users, type LucideIcon } from 'lucide-react';
-import { canView, requireViewer } from '@/lib/auth';
+import { AlarmClock, BarChart3, CalendarCheck, Clock3, DoorOpen, Download, Dumbbell, QrCode, ShieldCheck, Users, type LucideIcon } from 'lucide-react';
+import { setManagerGymAction } from '@/app/gym-actions';
+import { canManageGym, canView, requireViewer } from '@/lib/auth';
 import { locale, t } from '@/lib/i18n';
 import { getLang } from '@/lib/lang';
 import {
@@ -99,6 +100,8 @@ export default async function AttendanceBusinessPage({
   // Un jefe solo abre su propio negocio; los demás, como si no existieran.
   if (!business || !canView(viewer, business.id)) notFound();
   const isAdmin = viewer.role === 'admin';
+  // Modo gimnasio: solo aparece si el negocio lo tiene encendido y quien ve lo puede manejar.
+  const gymHref = business.gymMode && canManageGym(viewer, business.id) ? `/panel/${business.id}/gimnasio` : null;
   const lang = await getLang();
   const managers = isAdmin ? await listManagers(business.id) : [];
 
@@ -209,6 +212,13 @@ export default async function AttendanceBusinessPage({
                 </Link>
               );
             })}
+            {gymHref ? (
+              <Link href={gymHref} className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-[14px] text-white/80 transition hover:bg-white/10 hover:text-white">
+                <Dumbbell className="size-[18px]" aria-hidden="true" />
+                <span className="flex-1">{t(lang, 'gymTitle')}</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            ) : null}
           </nav>
           <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.06] p-3">
             <p className="flex items-center justify-between text-[12.5px] text-white/80">
@@ -237,6 +247,12 @@ export default async function AttendanceBusinessPage({
                 {business.name} · {t(lang, 'greetingSub', { date: todayLabel, n: openNow.length })}
               </p>
             </div>
+            {gymHref ? (
+              <Link href={gymHref} className={`${quietButton} lg:hidden`}>
+                <Dumbbell className="size-4" aria-hidden="true" />
+                {t(lang, 'gymTitle')}
+              </Link>
+            ) : null}
             {tab === 'reporte' ? (
               <a href={`/panel/${id}/excel?from=${from}&to=${to}&lang=${lang}`} download className={darkButton}>
                 <Download className="size-4" aria-hidden="true" />
@@ -551,6 +567,16 @@ export default async function AttendanceBusinessPage({
             <div className="mt-5">
               <KioskLink url={kioskUrl} businessId={business.id} lang={lang} />
             </div>
+            <div className="mt-6 rounded-3xl border border-white/70 bg-white/45 p-4 sm:p-5">
+              <h3 className="flex items-center gap-2 text-[15px] font-semibold text-foreground">
+                <Dumbbell className="size-[18px]" aria-hidden="true" />
+                {t(lang, 'gymTitle')}
+              </h3>
+              <p className="mt-1 max-w-2xl text-[13.5px] text-muted-foreground">{business.gymMode ? t(lang, 'gymIsOn') : t(lang, 'gymOffShort')}</p>
+              <Link href={`/panel/${business.id}/gimnasio${business.gymMode ? '?vista=recepcion' : ''}`} className={`${quietButton} mt-3`}>
+                {business.gymMode ? t(lang, 'gymOpen') : t(lang, 'gymLearnMore')}
+              </Link>
+            </div>
           </section>
         ) : null}
 
@@ -567,13 +593,29 @@ export default async function AttendanceBusinessPage({
                       <Avatar name={manager.name} />
                       <span className="text-[15px] font-medium text-foreground">{manager.name}</span>
                     </span>
-                    <DeleteManagerButton businessId={business.id} manager={manager} lang={lang} />
+                    <span className="flex flex-wrap items-center gap-3">
+                      {business.gymMode ? (
+                        <form action={setManagerGymAction}>
+                          <input type="hidden" name="businessId" value={business.id} />
+                          <input type="hidden" name="managerId" value={manager.id} />
+                          <input type="hidden" name="canGym" value={manager.canGym ? '0' : '1'} />
+                          <button
+                            type="submit"
+                            aria-pressed={manager.canGym}
+                            className={`rounded-full px-3 py-1 text-[12.5px] font-medium transition ${manager.canGym ? 'bg-success/12 text-success' : 'bg-white/70 text-muted-foreground hover:text-foreground'}`}
+                          >
+                            {manager.canGym ? t(lang, 'gymManagerCan') : t(lang, 'gymManagerGive')}
+                          </button>
+                        </form>
+                      ) : null}
+                      <DeleteManagerButton businessId={business.id} manager={manager} lang={lang} />
+                    </span>
                   </li>
                 ))}
               </ul>
               <div className={`${subCard} h-fit`}>
                 <h3 className="mb-4 text-[15px] font-medium text-foreground">{t(lang, 'addManager')}</h3>
-                <ManagerForm businessId={business.id} lang={lang} signInUrl={`${proto}://${host}/entrar`} />
+                <ManagerForm businessId={business.id} lang={lang} signInUrl={`${proto}://${host}/entrar`} gymMode={business.gymMode} />
               </div>
             </div>
           </section>

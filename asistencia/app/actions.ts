@@ -221,7 +221,11 @@ export async function createManagerAction(_prev: FormState, formData: FormData):
   await requireAdmin();
   const businessId = text(formData, 'businessId');
   try {
-    await createManager(businessId, { name: text(formData, 'name'), password: String(formData.get('password') ?? '') }, process.env.ADMIN_PASSWORD ?? '');
+    await createManager(
+      businessId,
+      { name: text(formData, 'name'), password: String(formData.get('password') ?? ''), canGym: formData.get('canGym') === 'on' },
+      process.env.ADMIN_PASSWORD ?? '',
+    );
   } catch (error) {
     return fail(await messageOf(error), formData);
   }
