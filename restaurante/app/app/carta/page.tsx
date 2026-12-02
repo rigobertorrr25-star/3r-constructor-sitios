@@ -3,6 +3,7 @@ import { BulkPhotos } from '@/components/bulk-photos';
 import { requireStaff } from '@/lib/auth';
 import { getMenu } from '@/lib/orders';
 import { productCosts } from '@/lib/inventory';
+import { comboSummaries } from '@/lib/combos';
 import { can } from '@/lib/permissions';
 import { MenuEditor } from '@/components/menu-editor';
 import { PageTitle } from '@/components/ui';
@@ -19,6 +20,7 @@ export default async function MenuPage() {
   const canEdit = can(staff.role, 'menu.edit');
   const canRecipe = can(staff.role, 'inventory.manage');
   const costs = canRecipe ? Object.fromEntries(await productCosts(staff.businessId)) : {};
+  const combos = Object.fromEntries(await comboSummaries(staff.businessId));
   return (
     <div className="space-y-6">
       <PageTitle
@@ -51,7 +53,7 @@ export default async function MenuPage() {
         />
       ) : null}
       {canEdit && menu.products.length ? <LibraryPhotos withoutPhoto={menu.products.filter((p) => p.isActive && !p.photo).length} /> : null}
-      <MenuEditor categories={menu.categories} products={menu.products} canEdit={canEdit} canRecipe={canRecipe} costs={costs} barOnly={staff.barOnly} />
+      <MenuEditor categories={menu.categories} products={menu.products} canEdit={canEdit} canRecipe={canRecipe} costs={costs} barOnly={staff.barOnly} combos={combos} />
     </div>
   );
 }

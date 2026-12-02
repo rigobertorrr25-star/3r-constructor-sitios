@@ -32,6 +32,7 @@ import { createReservation, requestReservation, seatReservation, updatePublicSet
 import { addExpense, payExpense, voidExpense, type PurchaseLine } from '@/lib/finance';
 import { addLoss, voidLoss } from '@/lib/losses';
 import { addCreditPayment, saveCustomer, voidCreditPayment } from '@/lib/customers';
+import { saveCombo } from '@/lib/combos';
 import { itemsForPurchase, listItems, registerCount, registerPurchase, registerWaste, saveItem, saveRecipe } from '@/lib/inventory';
 import { addMovement, applyDiscount, closeShift, closeZeroBalance, correctClosing, moveCashPayment, openShift, pay, reversePayment, voidDiscount, correctMovement, changePaymentMethod, changeDayToCash, correctOpening } from '@/lib/cash';
 import { getMenu, saveCategory, setCategoryStations, saveProduct, sendOrder, setProductAvailable, voidItem, type CartLine, moveItem } from '@/lib/orders';
@@ -990,6 +991,19 @@ export async function saveRecipeAction(productId: string, lines: { itemId: strin
   }
   revalidatePath('/app/carta');
   revalidatePath(`/app/carta/receta/${productId}`);
+  return null;
+}
+
+/** Carta → Combo: guarda lo que lleva un combo (2 dic 2026). */
+export async function saveComboAction(comboId: string, lines: { productId: string; quantity: number }[]): Promise<string | null> {
+  const staff = await requireStaff();
+  try {
+    await saveCombo(staff, comboId, lines);
+  } catch (error) {
+    return await messageOf(error);
+  }
+  revalidatePath('/app/carta');
+  revalidatePath(`/app/carta/combo/${comboId}`);
   return null;
 }
 

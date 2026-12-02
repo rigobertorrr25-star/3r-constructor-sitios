@@ -374,12 +374,20 @@ export async function saveRecipe(actor: Actor, productId: string, lines: { itemI
 
 /** Costo de los insumos de cada producto según su receta (para ver el margen en la carta). */
 export async function productCosts(businessId: string) {
+  // Un combo cuesta lo que cuestan sus productos (2 dic 2026).
   const rows = await query<{ productId: string; cost: string }>(
     `SELECT r.product_id AS "productId", sum(r.quantity * i.unit_cost) AS cost
-       FROM recipe_lines r JOIN inventory_items i ON i.id = r.item_id WHERE i.business_id = $1 GROUP BY r.product_id`,
+       FROM recipe_lines r JOIN inventory_items i ON i.id = r.item_id
+      WHERE i.business_id = $1 AND NOT EXISTS (SELECT 1 FROM combo_items x WHERE x.combo_id = r.product_id) GROUP BY r.product_id
+     UNION ALL
+     SELECT ci.combo_id, sum(ci.quantity * r.quantity * i.unit_cost)
+       FROM combo_items ci JOIN recipe_lines r ON r.product_id = ci.product_id JOIN inventory_items i ON i.id = r.item_id
+      WHERE i.business_id = $1 GROUP BY ci.combo_id`,
     [businessId],
   );
-  return new Map(rows.map((r) => [r.productId, Number(r.cost)]));
+  const costs = new Map<string, number>();
+  for (const r of rows) costs.set(r.productId, (costs.get(r.productId) ?? 0) + Number(r.cost));
+  return costs;
 }
 
 // ───────── lo que llaman los pedidos ─────────
@@ -388,7 +396,7 @@ export async function productCosts(businessId: string) {
 export async function consumeForRound(db: Db, actor: Actor, roundId: string) {
   const lines = (
     await db.query<{ orderItemId: string; itemId: string; quantity: string; unitCost: string }>(
-      `SELECT oi.id AS "orderItemId", r.item_id AS "itemId", r.quantity * oi.quantity AS quantity, i.unit_cost AS "unitCost"
+      `SELECT oi.id AS "orderItemId", r.item_id AS "itemId", r.quantity * oi.quantity * oi.units_per AS quantity, i.unit_cost AS "unitCost"
          FROM order_items oi JOIN recipe_lines r ON r.product_id = oi.product_id JOIN inventory_items i ON i.id = r.item_id
         WHERE oi.round_id = $1`,
       [roundId],

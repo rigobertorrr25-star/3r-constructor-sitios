@@ -25,6 +25,7 @@ export function MenuEditor({
   canRecipe = false,
   costs = {},
   barOnly = false,
+  combos = {},
 }: {
   categories: MenuCategory[];
   products: MenuProduct[];
@@ -32,6 +33,8 @@ export function MenuEditor({
   canRecipe?: boolean;
   costs?: Record<string, number>;
   barOnly?: boolean;
+  /** Lo que lleva cada combo (2 dic 2026). */
+  combos?: Record<string, { name: string; quantity: number }[]>;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
@@ -71,7 +74,7 @@ export function MenuEditor({
             {adding === category.id ? <ProductForm categories={categories} categoryId={category.id} onDone={() => setAdding(null)} /> : null}
             <ul className="mt-4 divide-y divide-white/[0.06]">
               {list.map((p) => (
-                <ProductRow key={p.id} product={p} categories={categories} canEdit={canEdit} canRecipe={canRecipe} cost={costs[p.id]} />
+                <ProductRow key={p.id} product={p} categories={categories} canEdit={canEdit} canRecipe={canRecipe} cost={costs[p.id]} combo={combos[p.id]} />
               ))}
             </ul>
           </section>
@@ -230,12 +233,14 @@ function ProductRow({
   canEdit,
   canRecipe,
   cost,
+  combo,
 }: {
   product: MenuProduct;
   categories: MenuCategory[];
   canEdit: boolean;
   canRecipe: boolean;
   cost?: number;
+  combo?: { name: string; quantity: number }[];
 }) {
   const [editing, setEditing] = useState(false);
   const [pending, start] = useTransition();
@@ -272,6 +277,11 @@ function ProductRow({
                 : ''}
               {product.description ? ` · ${product.description}` : ''}
             </p>
+            {combo?.length ? (
+              <p className="text-[13px] text-[#b9c4ff]">
+                {t('Combo')}: {combo.map((c) => `${c.quantity} ${c.name}`).join(' + ')}
+              </p>
+            ) : null}
           </div>
         </div>
         <div className="flex gap-2">
@@ -280,9 +290,14 @@ function ProductRow({
               {product.isAvailable ? t('Se acabó') : t('Volvió a haber')}
             </button>
           ) : null}
-          {canRecipe ? (
+          {canRecipe && !combo?.length ? (
             <Link href={`/app/carta/receta/${product.id}`} className={quietButton}>
               {t('Receta')}
+            </Link>
+          ) : null}
+          {canEdit ? (
+            <Link href={`/app/carta/combo/${product.id}`} className={quietButton}>
+              {combo?.length ? t('Combo') : t('Volver combo')}
             </Link>
           ) : null}
           {canEdit ? (

@@ -1,6 +1,7 @@
 // Módulo 02: la carta (categorías y productos) y los pedidos de cada mesa.
 // Un "Enviar" crea una ronda y la parte en una comanda por estación (cocina y barra) para no mezclar la operación.
 import { query, transaction, type Db } from './db';
+import { combosFor, splitComboPrice } from './combos';
 import { consumeForRound, returnForVoid } from './inventory';
 import { AppError, audit, isUuid, requirePermission, type Actor } from './store';
 import { enqueueRound, enqueueVoid } from './printing';
@@ -288,9 +289,36 @@ export async function sendOrder(actor: Actor, sessionId: string, lines: CartLine
           [actor.businessId, actor.locationId, sessionId, number, clientKey, actor.id],
         )
       ).rows[0];
+      // Combos (2 dic 2026): cada combo se parte en sus productos, cada uno a su estación y con su parte del precio.
+      const combos = await combosFor(db, actor.businessId, ids);
+      type Out = { productId: string; name: string; station: Station; price: number; quantity: number; unitsPer: number; comboId: string | null; notes: string | null };
+      const out: Out[] = [];
+      for (const line of clean) {
+        const product = byId.get(line.productId)!;
+        const parts = combos.get(product.id);
+        if (!parts?.length) {
+          out.push({ productId: product.id, name: product.name, station: product.station, price: Number(product.price), quantity: line.quantity, unitsPer: 1, comboId: null, notes: line.notes });
+          continue;
+        }
+        const gone = parts.find((x) => !x.isAvailable);
+        if (gone) throw new AppError('CONFLICT', `${gone.name} (del combo ${product.name}) está agotado. Quítalo del pedido.`);
+        const shares = splitComboPrice(Number(product.price), parts);
+        parts.forEach((x, i) =>
+          out.push({
+            productId: x.productId,
+            name: `${product.name} · ${x.quantity > 1 ? `${x.quantity} ` : ''}${x.name}`.slice(0, 80),
+            station: x.station,
+            price: shares[i],
+            quantity: line.quantity,
+            unitsPer: x.quantity,
+            comboId: product.id,
+            notes: line.notes,
+          }),
+        );
+      }
       const tickets = new Map<Station, string>();
       for (const station of STATIONS) {
-        if (!clean.some((l) => byId.get(l.productId)!.station === station)) continue;
+        if (!out.some((l) => l.station === station)) continue;
         const ticket = (
           await db.query<{ id: string }>(
             `INSERT INTO station_tickets (business_id, location_id, round_id, station) VALUES ($1, $2, $3, $4) RETURNING id`,
@@ -300,14 +328,12 @@ export async function sendOrder(actor: Actor, sessionId: string, lines: CartLine
         tickets.set(station, ticket.id);
       }
       let total = 0;
-      for (const line of clean) {
-        const product = byId.get(line.productId)!;
-        const price = Number(product.price);
-        total += price * line.quantity;
+      for (const line of out) {
+        total += line.price * line.quantity;
         await db.query(
-          `INSERT INTO order_items (business_id, session_id, round_id, ticket_id, product_id, name, unit_price, quantity, notes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [actor.businessId, sessionId, round.id, tickets.get(product.station), product.id, product.name, price, line.quantity, line.notes],
+          `INSERT INTO order_items (business_id, session_id, round_id, ticket_id, product_id, name, unit_price, quantity, notes, combo_id, units_per)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          [actor.businessId, sessionId, round.id, tickets.get(line.station), line.productId, line.name, line.price, line.quantity, line.notes, line.comboId, line.unitsPer],
         );
       }
       // Cada venta descuenta del inventario lo que diga la receta de cada producto.
@@ -570,8 +596,8 @@ export async function moveItem(actor: Actor, itemId: string, toTableId: string, 
     } else {
       await db.query(`UPDATE order_items SET quantity = quantity - $2 WHERE id = $1`, [item.id, qty]);
       await db.query(
-        `INSERT INTO order_items (business_id, session_id, round_id, ticket_id, product_id, name, unit_price, quantity, notes)
-         SELECT business_id, $2, $3, ticket_id, product_id, name, unit_price, $4, $5 FROM order_items WHERE id = $1`,
+        `INSERT INTO order_items (business_id, session_id, round_id, ticket_id, product_id, name, unit_price, quantity, notes, combo_id, units_per)
+         SELECT business_id, $2, $3, ticket_id, product_id, name, unit_price, $4, $5, combo_id, units_per FROM order_items WHERE id = $1`,
         [item.id, toSession, round, qty, note],
       );
     }

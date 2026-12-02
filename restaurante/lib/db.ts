@@ -735,6 +735,24 @@ CREATE TABLE IF NOT EXISTS credit_entries (
 );
 CREATE INDEX IF NOT EXISTS idx_credit_entries_customer ON credit_entries (customer_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_credit_entries_business ON credit_entries (business_id, created_at);
+
+-- ───────── combos (2 dic 2026, pedido de Rigoberto) ─────────
+
+-- Un combo es un producto de la carta que agrupa otros (hamburguesa + papas + gaseosa). Al pedirlo, se parte en sus
+-- productos: cada uno va a su estación y descuenta su receta, con el precio del combo repartido entre ellos.
+CREATE TABLE IF NOT EXISTS combo_items (
+  combo_id   UUID NOT NULL REFERENCES menu_products(id) ON DELETE CASCADE,
+  product_id UUID NOT NULL REFERENCES menu_products(id) ON DELETE CASCADE,
+  quantity   INT NOT NULL CHECK (quantity BETWEEN 1 AND 20),
+  position   INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (combo_id, product_id),
+  CHECK (combo_id <> product_id)
+);
+CREATE INDEX IF NOT EXISTS idx_combo_items_product ON combo_items (product_id);
+-- Una línea que salió de un combo: de qué combo y cuántas unidades del producto lleva cada combo (2 papas por combo).
+-- La receta se descuenta por quantity × units_per.
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS combo_id UUID REFERENCES menu_products(id);
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS units_per INT NOT NULL DEFAULT 1 CHECK (units_per >= 1);
 `;
 
 // En desarrollo, Next recarga los módulos: el pool se guarda en globalThis para no abrir conexiones de más.
