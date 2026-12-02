@@ -2,6 +2,8 @@ import { notFound, redirect } from 'next/navigation';
 import { requireStaff } from '@/lib/auth';
 import { canCollectSession, getCheckout, getOpenShift, workMode } from '@/lib/cash';
 import { creditCustomers } from '@/lib/customers';
+import { sessionLoyalty } from '@/lib/loyalty';
+import { LoyaltyPanel } from '@/components/loyalty-forms';
 import { formatCop } from '@/lib/format';
 import { invoiceForSession } from '@/lib/invoices';
 import { InvoiceCustomer } from '@/components/invoice-forms';
@@ -18,13 +20,14 @@ export default async function CheckoutPage({ params }: { params: Promise<{ id: s
   const { id } = await params;
   // La caja cobra cualquier mesa; en un bar sin cajero, cada mesero cobra las suyas.
   if (!can(staff.role, 'cash.operate') && !(await canCollectSession(staff, id))) redirect('/app');
-  const [checkout, shift, invoice, printBill, { cashOnly, usdRate, tipsIncluded }, debtors] = await Promise.all([
+  const [checkout, shift, invoice, printBill, { cashOnly, usdRate, tipsIncluded }, debtors, loyalty] = await Promise.all([
     getCheckout(staff, id),
     getOpenShift(staff),
     invoiceForSession(staff, id),
     hasPrinter(staff, 'cashier'),
     workMode(staff.businessId),
     creditCustomers(staff),
+    can(staff.role, 'cash.operate') ? sessionLoyalty(staff, id) : Promise.resolve(null),
   ]);
   if (!checkout) notFound();
   return (
@@ -37,6 +40,10 @@ export default async function CheckoutPage({ params }: { params: Promise<{ id: s
         </p>
         {invoice.status === 'pending' ? <InvoiceCustomer invoiceId={invoice.id} sessionId={id} /> : null}
       </section>
+    ) : null}
+    {/* Puntos de fidelidad (2 dic 2026): solo si el negocio los tiene prendidos. */}
+    {loyalty && (loyalty.settings.every || loyalty.settings.value) ? (
+      <LoyaltyPanel sessionId={id} data={loyalty} closed={checkout.session.status === 'closed'} balance={checkout.balance} />
     ) : null}
     <CheckoutScreen
       checkout={{

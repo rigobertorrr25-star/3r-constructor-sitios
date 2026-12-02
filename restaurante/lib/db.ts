@@ -763,6 +763,32 @@ ALTER TABLE inventory_movements ADD COLUMN IF NOT EXISTS expires_on DATE;
 CREATE INDEX IF NOT EXISTS idx_inv_moves_expiry ON inventory_movements (location_id, expires_on) WHERE expires_on IS NOT NULL;
 -- Una merma «Vencido» que dio de baja un lote: cuál (la compra). Lo dado de baja ya no cuenta como parte de ese lote.
 ALTER TABLE inventory_movements ADD COLUMN IF NOT EXISTS lot_of UUID;
+
+-- ───────── puntos de fidelidad (2 dic 2026, pedido de Rigoberto) ─────────
+
+-- Aparte de la tarjeta de sellos (que vive en otro sistema). points_every: cada cuántos pesos de compra se gana 1 punto
+-- (0 = apagado); point_value: cuántos pesos vale un punto al canjearlo (0 = no se canjean).
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS points_every INT NOT NULL DEFAULT 0 CHECK (points_every >= 0);
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS point_value INT NOT NULL DEFAULT 0 CHECK (point_value >= 0);
+-- El cliente de una cuenta (para sus puntos): lo anota la caja al cobrar.
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS customer_id UUID REFERENCES customers(id) ON DELETE SET NULL;
+-- Libro de puntos: earn (ganó al pagar una cuenta), redeem (canjeó: es un descuento de la cuenta). Se anulan, no se borran.
+CREATE TABLE IF NOT EXISTS loyalty_entries (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  location_id UUID NOT NULL REFERENCES locations(id) ON DELETE CASCADE,
+  customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  kind        VARCHAR(8) NOT NULL CHECK (kind IN ('earn', 'redeem')),
+  points      INT NOT NULL CHECK (points <> 0),
+  session_id  UUID REFERENCES table_sessions(id) ON DELETE CASCADE,
+  discount_id UUID REFERENCES session_discounts(id) ON DELETE CASCADE,
+  note        VARCHAR(200),
+  created_by  UUID NOT NULL REFERENCES staff(id),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  voided_at   TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_loyalty_customer ON loyalty_entries (customer_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_loyalty_session ON loyalty_entries (session_id);
 `;
 
 // En desarrollo, Next recarga los módulos: el pool se guarda en globalThis para no abrir conexiones de más.

@@ -8,6 +8,7 @@ import { cashCountTotal, cleanCashCount, type CashCount } from './cash-count';
 import { pooled, query, transaction, type Db } from './db';
 import { chargeCreditInTx, voidChargeForPaymentInTx } from './customers';
 import { createInvoice, voidInvoiceFor } from './invoices';
+import { earnPointsOnCloseInTx, voidEarnedPointsInTx, voidRedeemInTx } from './loyalty-hooks';
 import { can } from './permissions';
 import { AppError, audit, hasOrders, isUuid, releaseEmptySessions, requirePermission, type Actor } from './store';
 
@@ -508,7 +509,7 @@ export type Checkout = {
   discountLimit: number;
 };
 
-async function loadCheckout(db: Db, actor: Actor, sessionId: string): Promise<Checkout | null> {
+export async function loadCheckout(db: Db, actor: Actor, sessionId: string): Promise<Checkout | null> {
   const session = (
     await db.query<Checkout['session'] & { tipPct: number; discountLimit: number }>(
       `SELECT ts.id, t.number AS "tableNumber", t.zone, ts.status, ts.guests, ts.opened_at AS "openedAt", s.name AS "openedBy", ts.closed_at AS "closedAt",
@@ -563,7 +564,7 @@ export async function getCheckout(actor: Actor, sessionId: string) {
   return loadCheckout(pooled(), actor, sessionId);
 }
 
-async function lockSessionForCash(db: Db, actor: Actor, sessionId: string) {
+export async function lockSessionForCash(db: Db, actor: Actor, sessionId: string) {
   if (!isUuid(sessionId)) throw new AppError('NOT_FOUND', 'No encontramos esa cuenta.');
   const row = (
     await db.query<{ id: string; status: string; number: string; tableId: string; openedBy: string; openedByRole: string | null }>(
@@ -616,7 +617,7 @@ export async function applyDiscount(actor: Actor, sessionId: string, input: { pe
   });
 }
 
-async function closeZeroInTx(db: Db, actor: Actor, sessionId: string, number: string) {
+export async function closeZeroInTx(db: Db, actor: Actor, sessionId: string, number: string) {
   await db.query(`UPDATE table_sessions SET status = 'closed', closed_at = now(), closed_by = $2 WHERE id = $1`, [sessionId, actor.id]);
   await audit(db, actor, { action: 'table.close', entity: 'table_session', entityId: sessionId, summary: `Cerró la mesa ${number}: la cuenta quedó en $0` });
 }
@@ -647,6 +648,8 @@ export async function voidDiscount(actor: Actor, discountId: string) {
     const session = await lockSessionForCash(db, actor, d.sessionId);
     if (session.status === 'closed') throw new AppError('CONFLICT', 'Esa mesa ya se cerró.');
     await db.query(`UPDATE session_discounts SET voided_at = now(), voided_by = $2 WHERE id = $1`, [discountId, actor.id]);
+    // Si era un canje de puntos, los puntos vuelven al cliente (2 dic 2026).
+    await voidRedeemInTx(db, discountId);
     await audit(db, actor, { action: 'discount.void', entity: 'session_discount', entityId: discountId, summary: `Quitó un descuento de ${money(Number(d.amount))} en la mesa ${session.number}` });
   });
 }
@@ -739,6 +742,8 @@ export async function pay(actor: Actor, sessionId: string, input: PaymentInput) 
           (await db.query<{ t: string }>(`SELECT COALESCE(sum(tip) FILTER (WHERE tip_included), 0) AS t FROM payments WHERE session_id = $1 AND reversed_at IS NULL`, [sessionId])).rows[0].t,
         );
         await createInvoice(db, actor, { sessionId, total: checkout.total - inside, tip: tips });
+        // Puntos de fidelidad del cliente de la cuenta (2 dic 2026), por lo que pagó sin propina.
+        await earnPointsOnCloseInTx(db, actor, sessionId, checkout.total - inside);
         await audit(db, actor, {
           action: 'table.close',
           entity: 'table_session',
@@ -797,6 +802,7 @@ export async function reversePayment(actor: Actor, paymentId: string, reason: st
       const busy = await db.query(`SELECT 1 FROM table_sessions WHERE table_id = $1 AND status <> 'closed'`, [session.tableId]);
       if (busy.rowCount) throw new AppError('CONFLICT', `La mesa ${session.number} ya tiene otra cuenta abierta. Registra la devolución como una salida de caja.`);
       await db.query(`UPDATE table_sessions SET status = 'bill', closed_at = NULL, closed_by = NULL, bill_at = now() WHERE id = $1`, [session.id]);
+      await voidEarnedPointsInTx(db, session.id);
       if (await voidInvoiceFor(db, { sessionId: session.id })) {
         await audit(db, actor, { action: 'invoice.credit_note', entity: 'table_session', entityId: session.id, summary: `La factura de la mesa ${session.number} ya estaba en la DIAN: hace falta nota crédito` });
       }

@@ -34,6 +34,7 @@ import { addLoss, voidLoss } from '@/lib/losses';
 import { addCreditPayment, saveCustomer, voidCreditPayment } from '@/lib/customers';
 import { saveCombo } from '@/lib/combos';
 import { discardLot } from '@/lib/lots';
+import { redeemPoints, saveLoyaltySettings, setSessionCustomer } from '@/lib/loyalty';
 import { itemsForPurchase, listItems, registerCount, registerPurchase, registerWaste, saveItem, saveRecipe } from '@/lib/inventory';
 import { addMovement, applyDiscount, closeShift, closeZeroBalance, correctClosing, moveCashPayment, openShift, pay, reversePayment, voidDiscount, correctMovement, changePaymentMethod, changeDayToCash, correctOpening } from '@/lib/cash';
 import { getMenu, saveCategory, setCategoryStations, saveProduct, sendOrder, setProductAvailable, voidItem, type CartLine, moveItem } from '@/lib/orders';
@@ -1088,6 +1089,24 @@ export async function creditPaymentAction(_prev: FormState, formData: FormData):
     ['/app/clientes', `/app/clientes/${id}`, '/app/caja'],
     'Abono recibido.',
   );
+}
+
+/** Cobro → anotar el cliente de la cuenta por su teléfono (para sus puntos). */
+export async function setSessionCustomerAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const id = text(formData, 'sessionId');
+  return run(formData, () => setSessionCustomer(staff, id, { phone: text(formData, 'phone'), name: text(formData, 'name') || null }), [`/app/caja/mesa/${id}`, '/app/clientes'], 'Listo.');
+}
+
+export async function redeemPointsAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const id = text(formData, 'sessionId');
+  return run(formData, () => redeemPoints(staff, id, int(formData, 'points')), [`/app/caja/mesa/${id}`, '/app/caja', '/app'], 'Puntos canjeados.');
+}
+
+export async function saveLoyaltyAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  return run(formData, () => saveLoyaltySettings(staff, { every: pesos(formData, 'every') || 0, value: pesos(formData, 'value') || 0 }), ['/app/clientes'], 'Guardado.');
 }
 
 export async function voidCreditPaymentAction(_prev: FormState, formData: FormData): Promise<FormState> {

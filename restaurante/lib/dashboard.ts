@@ -119,6 +119,7 @@ export async function getDashboard(actor: Actor, range: { from: string; to: stri
                 (SELECT COALESCE(sum(unit_price * quantity), 0) FROM order_items WHERE session_id = ts.id AND voided_at IS NULL) AS subtotal,
                 b.cashier_discount_limit AS lim
            FROM table_sessions ts JOIN session_discounts ds ON ds.session_id = ts.id AND ds.voided_at IS NULL AND ds.reason !~* '${STAFF_DISCOUNT_SQL}'
+                     AND NOT EXISTS (SELECT 1 FROM loyalty_entries le WHERE le.discount_id = ds.id)
                 JOIN businesses b ON b.id = ts.business_id
           WHERE ts.business_id = $1 AND ts.status = 'closed' AND ${inRange('ts.closed_at')} AND ${loc('ts.location_id')}
           GROUP BY ts.id, b.cashier_discount_limit) d

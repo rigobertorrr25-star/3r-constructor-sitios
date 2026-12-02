@@ -4,6 +4,8 @@ import { listCustomers, receivables } from '@/lib/customers';
 import { formatCop } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import { CustomerForm } from '@/components/customer-forms';
+import { LoyaltySettingsForm } from '@/components/loyalty-forms';
+import { loyaltySettings, pointsByCustomer } from '@/lib/loyalty';
 import { Empty, PageTitle, card, inputClass, quietButton } from '@/components/ui';
 import { getT } from '@/lib/i18n/server';
 
@@ -16,14 +18,20 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   const sp = await searchParams;
   const q = String(sp.q ?? '').slice(0, 60);
   const onlyCredit = sp.credito === '1';
-  const [customers, owed] = await Promise.all([listCustomers(staff, { filter: q, withCredit: onlyCredit }), receivables(staff)]);
+  const [customers, owed, settings, points] = await Promise.all([
+    listCustomers(staff, { filter: q, withCredit: onlyCredit }),
+    receivables(staff),
+    loyaltySettings(staff.businessId),
+    pointsByCustomer(staff),
+  ]);
+  const withPoints = settings.every > 0 || points.size > 0;
   const canLimit = can(staff.role, 'credit.manage');
   const chip = (active: boolean) =>
     `rounded-full px-4 py-1.5 text-[14px] ${active ? 'bg-primary text-primary-foreground' : 'border border-white/[0.1] text-muted-foreground hover:text-foreground'}`;
 
   return (
     <div className="space-y-6">
-      <PageTitle title={t('Clientes')} text={t('Clientes con crédito («fiado»): cuánto pueden deber, cuánto deben y sus abonos.')}>
+      <PageTitle title={t('Clientes')} text={t('Clientes con crédito («fiado») y puntos de fidelidad: cuánto pueden deber, cuánto deben, sus abonos y sus puntos.')}>
         <a href="/app/clientes/csv" className={quietButton}>
           {t('Descargar cartera (Excel)')}
         </a>
@@ -68,6 +76,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
                   <th className="px-2 py-2 text-right font-medium">{t('Cupo')}</th>
                   <th className="px-2 py-2 text-right font-medium">{t('Debe')}</th>
                   <th className="px-2 py-2 text-right font-medium">{t('Disponible')}</th>
+                  {withPoints ? <th className="px-2 py-2 text-right font-medium">{t('Puntos')}</th> : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06]">
@@ -85,6 +94,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
                     <td className="px-2 py-2.5 text-right tabular-nums">{c.creditLimit ? formatCop(c.creditLimit) : '—'}</td>
                     <td className={`px-2 py-2.5 text-right font-semibold tabular-nums ${c.balance > 0 ? 'text-[#ffb4b5]' : ''}`}>{formatCop(c.balance)}</td>
                     <td className="px-2 py-2.5 text-right tabular-nums">{c.creditLimit ? formatCop(c.available) : '—'}</td>
+                    {withPoints ? <td className="px-2 py-2.5 text-right tabular-nums">{points.get(c.id) ?? 0}</td> : null}
                   </tr>
                 ))}
               </tbody>
@@ -92,6 +102,17 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
           </div>
         )}
       </section>
+
+      {can(staff.role, 'locations.manage') ? (
+        // Puntos de fidelidad (2 dic 2026), aparte de la tarjeta de sellos.
+        <section className={card}>
+          <h2 className="font-display text-[18px] font-bold">{t('Puntos de fidelidad')}</h2>
+          <p className="mb-3 text-[13.5px] text-muted-foreground">
+            {t('Al cobrar, la caja anota al cliente por su teléfono: gana puntos por lo que paga y los puede canjear como descuento. Es aparte de la tarjeta de sellos.')}
+          </p>
+          <LoyaltySettingsForm every={settings.every} value={settings.value} />
+        </section>
+      ) : null}
 
       <section className={card}>
         <h2 className="mb-3 font-display text-[18px] font-bold">{t('Nuevo cliente')}</h2>

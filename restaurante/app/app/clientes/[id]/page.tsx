@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireStaff } from '@/lib/auth';
 import { customerStatement } from '@/lib/customers';
+import { customerPoints } from '@/lib/loyalty';
 import { formatCop, formatDateTime } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import { CreditPaymentForm, CustomerForm, VoidCreditPaymentForm } from '@/components/customer-forms';
@@ -19,7 +20,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   const lang = await getLang();
   const t = makeT(lang);
   const { id } = await params;
-  const data = await customerStatement(staff, id);
+  const [data, points] = await Promise.all([customerStatement(staff, id), customerPoints(staff, id)]);
   if (!data) notFound();
   const { customer: c, lines } = data;
   const canLimit = can(staff.role, 'credit.manage');
@@ -108,6 +109,28 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
           </div>
         )}
       </section>
+
+      {points.lines.length ? (
+        <section className={card}>
+          <h2 className="font-display text-[18px] font-bold">{t('Puntos: {n}', { n: points.points })}</h2>
+          <ul className="mt-2 divide-y divide-white/[0.06] text-[14.5px]">
+            {[...points.lines].reverse().map((l) => (
+              <li key={l.id} className={`flex justify-between gap-3 py-2 ${l.voided ? 'text-muted-foreground line-through' : ''}`}>
+                <span>
+                  {l.kind === 'earn' ? t('Ganó') : t('Canjeó')} {l.note ? `· ${l.note}` : ''}
+                  <span className="block text-[12.5px] text-muted-foreground">
+                    {formatDateTime(l.createdAt, staff.timezone, lang)} · {l.createdBy}
+                  </span>
+                </span>
+                <span className={`tabular-nums ${l.points > 0 ? 'text-success' : 'text-[#ffb4b5]'}`}>
+                  {l.points > 0 ? '+' : ''}
+                  {l.points} · {t('quedan {n}', { n: l.balance })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <section className={card}>
         <h2 className="mb-3 font-display text-[18px] font-bold">{t('Datos del cliente')}</h2>
