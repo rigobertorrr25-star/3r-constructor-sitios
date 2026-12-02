@@ -181,9 +181,15 @@ export default async function HomePage() {
             <a href="#paquetes" className="hidden rounded-full px-4 py-2 text-[14.875px] text-muted-foreground transition hover:text-foreground md:block">
               Paquetes
             </a>
-            <a href="#servicios" className="hidden rounded-full px-4 py-2 text-[14.875px] text-muted-foreground transition hover:text-foreground md:block">
+            <a href="#servicios" className="hidden rounded-full px-4 py-2 text-[14.875px] text-muted-foreground transition hover:text-foreground lg:block">
               Servicios
             </a>
+            <Link href="/productos" className="hidden rounded-full px-4 py-2 text-[14.875px] text-muted-foreground transition hover:text-foreground md:block">
+              Productos
+            </Link>
+            <Link href="/herramientas" className="hidden rounded-full px-4 py-2 text-[14.875px] text-muted-foreground transition hover:text-foreground xl:block">
+              Herramientas gratis
+            </Link>
             <Link href="/software" className="hidden rounded-full px-4 py-2 text-[14.875px] text-muted-foreground transition hover:text-foreground lg:block">
               Para empresas
             </Link>
@@ -580,6 +586,15 @@ export default async function HomePage() {
               </Reveal>
             ))}
           </ul>
+          <div className="mt-10 flex flex-wrap justify-center gap-3">
+            <Link href="/productos" className={`${pill} shine bg-primary font-medium text-primary-foreground hover:shadow-[var(--shadow-glow)]`}>
+              Ver todos los productos
+              <ArrowRightIcon />
+            </Link>
+            <Link href="/herramientas" className={`${pill} border border-white/[0.08] bg-white/[0.014] hover:bg-white/[0.06]`}>
+              Herramientas gratis
+            </Link>
+          </div>
         </section>
 
         <section id="asistencia" aria-labelledby="h-asistencia" className="mx-auto max-w-[1224px] scroll-mt-8 px-4 pb-24 sm:px-[34px]">
@@ -730,6 +745,12 @@ export default async function HomePage() {
           </a>
           <p>
             © 2026 3R — Páginas web para negocios ·{' '}
+            <Link href="/productos" className="transition hover:text-foreground">
+              Productos
+            </Link> ·{' '}
+            <Link href="/herramientas" className="transition hover:text-foreground">
+              Herramientas gratis
+            </Link> ·{' '}
             <Link href="/privacidad" className="transition hover:text-foreground">
               Política de privacidad
             </Link> ·{' '}

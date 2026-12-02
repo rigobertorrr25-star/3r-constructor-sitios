@@ -164,6 +164,9 @@ export default async function SoftwarePage() {
             <Link href="/" className="hidden rounded-full px-4 py-2 text-[14.875px] text-muted-foreground transition hover:text-foreground md:block">
               Páginas web
             </Link>
+            <Link href="/productos" className="hidden rounded-full px-4 py-2 text-[14.875px] text-muted-foreground transition hover:text-foreground lg:block">
+              Productos
+            </Link>
             <a href="#modulos" className="hidden rounded-full px-4 py-2 text-[14.875px] text-muted-foreground transition hover:text-foreground md:block">
               Módulos
             </a>
