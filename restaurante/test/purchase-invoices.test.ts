@@ -11,11 +11,12 @@ describe('leer la respuesta de la IA sobre una factura', () => {
   it('toma proveedor, total, fecha, tipo y qué se compró; lo raro queda vacío', async () => {
     const { receiptReading } = await import('../lib/ai-read');
     assert.deepEqual(
-      receiptReading('Aquí va: {"proveedor":"Surtifruver La Sexta","total":"$84.500","fecha":"2026-10-23","tipo":"suppliers","descripcion":"Compra de 10 kg de limón y 5 kg de tomate"}'),
-      { supplier: 'Surtifruver La Sexta', total: 84500, date: '2026-10-23', category: 'suppliers', description: 'Compra de 10 kg de limón y 5 kg de tomate', lines: [], bags: 0 },
+      receiptReading('Aquí va: {"proveedor":"Surtifruver La Sexta","numero_factura":"FE-1043","total":"$84.500","fecha":"2026-10-23","tipo":"suppliers","descripcion":"Compra de 10 kg de limón y 5 kg de tomate"}'),
+      { supplier: 'Surtifruver La Sexta', invoiceNumber: 'FE-1043', total: 84500, date: '2026-10-23', category: 'suppliers', description: 'Compra de 10 kg de limón y 5 kg de tomate', lines: [], bags: 0 },
     );
     assert.deepEqual(receiptReading('{"proveedor":null,"total":null,"fecha":"23/10/2026","tipo":"comida","descripcion":"Hielo"}'), {
       supplier: '',
+      invoiceNumber: '',
       total: null,
       date: null,
       category: 'other',
@@ -117,6 +118,12 @@ describe('facturas de compra con foto', { skip: url ? false : 'sin TEST_DATABASE
     assert.ok(listed.some((e) => e.description === 'Cerveza y limones' && e.kind === 'supplies'));
     await assert.rejects(fin.addExpense(cashier, { ...base, kind: 'expense', lines: [{ itemId: beer, quantity: 1, total: 4000 }] }), { code: 'INVALID' });
     await assert.rejects(fin.addExpense(cashier, { ...base, kind: 'otro' }), { code: 'INVALID' });
+    // Una factura con fecha de otro día registrada hoy también sale en «Hoy» (5 nov 2026).
+    const old = await fin.addExpense(cashier, { kind: 'expense', category: 'other', description: 'Factura vieja', amount: 1000, spentOn: '2026-01-15' });
+    const today2 = (await fin.listPurchaseInvoices(cashier, { from: today, to: today })).find((e) => e.id === old)!;
+    assert.equal(today2.spentOn, '2026-01-15');
+    assert.equal(today2.createdOn, today);
+    assert.ok((await fin.listPurchaseInvoices(cashier, { from: '2026-01-15', to: '2026-01-15' })).some((e) => e.id === old));
   });
 
   it('separa insumos y gastos, y las bolsas quedan como gasto aparte (también en la caja)', async () => {
@@ -169,5 +176,59 @@ describe('facturas de compra con foto', { skip: url ? false : 'sin TEST_DATABASE
     // En Finanzas se ve que tiene foto.
     const finance = await fin.listExpenses(owner, { from: today, to: today, locationId: null });
     assert.equal(finance.find((e) => e.id === id)?.hasPhoto, true);
+  });
+
+  it('formulario diario: número de factura, de dónde salió la plata y facturas por pagar que se pagan después', async () => {
+    const base = { category: 'suppliers', supplier: 'Distribuidora Costa', spentOn: today };
+    await assert.rejects(fin.addExpense(cashier, { ...base, description: 'Cajas de cerveza', amount: 300000, paidFrom: 'bolsillo' }), /de dónde salió la plata/);
+    // Pagada de la caja fuerte: no toca la caja abierta.
+    const before = (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM cash_movements WHERE business_id = $1`, [owner.businessId]))[0].n;
+    const safe = await fin.addExpense(cashier, { ...base, description: 'Carne de la semana', amount: 420000, paidFrom: 'safe', invoiceNumber: 'FV-88' });
+    assert.equal((await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM cash_movements WHERE business_id = $1`, [owner.businessId]))[0].n, before);
+    const listed = (await fin.listPurchaseInvoices(cashier, { from: today, to: today })).find((e) => e.id === safe)!;
+    assert.deepEqual([listed.paidFrom, listed.invoiceNumber, listed.paidFromCash], ['safe', 'FV-88', false]);
+    // Por pagar, con vencimiento: no sale plata hasta que se paga.
+    const unpaid = await fin.addExpense(cashier, { ...base, description: 'Licores del mes', amount: 900000, paidFrom: 'unpaid', dueOn: '2026-11-15', invoiceNumber: 'A-2001' });
+    const pending = await fin.pendingExpenses(cashier);
+    assert.deepEqual(
+      pending.filter((e) => e.id === unpaid).map((e) => [e.paidFrom, e.dueOn, e.invoiceNumber]),
+      [[null, '2026-11-15', 'A-2001']],
+    );
+    await assert.rejects(fin.payExpense(waiter, unpaid, 'cash'), { code: 'FORBIDDEN' });
+    await assert.rejects(fin.payExpense(cashier, unpaid, 'unpaid'), /de dónde salió la plata/);
+    await fin.payExpense(cashier, unpaid, 'bar');
+    assert.equal((await fin.pendingExpenses(cashier)).some((e) => e.id === unpaid), false);
+    await assert.rejects(fin.payExpense(cashier, unpaid, 'cash'), /ya estaba pagada/);
+    const paid = (await fin.listPurchaseInvoices(cashier, { from: today, to: today })).find((e) => e.id === unpaid)!;
+    assert.equal(paid.paidFrom, 'bar');
+  });
+
+  it('eliminar factura: la plata vuelve a la caja, el inventario sale y las bolsas se anulan con ella (5 nov 2026)', async () => {
+    const inv = await import('../lib/inventory');
+    const ice = await inv.saveItem(owner, { name: 'Hielo', unit: 'und', minStock: 0 });
+    const stock = async () => (await inv.listItems(owner)).find((i) => i.id === ice)!.stock;
+    const expected = async () => (await cash.shiftSummary(cashier, (await cash.getOpenShift(cashier))!.id))!.expectedCash;
+    const before = await expected();
+    const id = await fin.addExpense(cashier, {
+      kind: 'supplies', category: 'suppliers', description: 'Hielo para la noche', amount: 48000, bags: 1000, spentOn: today, paidFromCash: true,
+      lines: [{ itemId: ice, quantity: 10, total: 47000 }],
+    });
+    assert.equal(await expected(), before - 48000);
+    assert.equal(await stock(), 10);
+    // Solo quien la registró (o el dueño/administrador); el mesero no.
+    const byOwner = await fin.addExpense(owner, { kind: 'expense', category: 'other', description: 'De la dueña', amount: 1000, spentOn: today });
+    await assert.rejects(fin.voidExpense(cashier, byOwner, 'Error'), { code: 'FORBIDDEN' });
+    await assert.rejects(fin.voidExpense(waiter, id, 'Error'), { code: 'FORBIDDEN' });
+    await assert.rejects(fin.voidExpense(cashier, id, ''), { code: 'INVALID' });
+    await fin.voidExpense(cashier, id, 'Registrada dos veces');
+    assert.equal(await expected(), before, 'los 47.000 y los 1.000 de bolsas vuelven');
+    const sum = (await cash.shiftSummary(cashier, (await cash.getOpenShift(cashier))!.id))!;
+    assert.ok(!sum.movements.some((m) => /Hielo para la noche/.test(m.reason)), 'la factura eliminada no sale ni como salida ni como entrada');
+    assert.equal(await stock(), 0);
+    const list = await fin.listPurchaseInvoices(cashier, { from: today, to: today });
+    assert.equal(list.find((e) => e.id === id)!.voided, true);
+    assert.equal(list.find((e) => e.description === 'Bolsas de la factura: Hielo para la noche')!.voided, true);
+    await assert.rejects(fin.voidExpense(cashier, id, 'Otra vez'), { code: 'CONFLICT' });
+    await fin.voidExpense(owner, byOwner, 'Prueba');
   });
 });

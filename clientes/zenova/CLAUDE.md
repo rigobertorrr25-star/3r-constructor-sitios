@@ -23,3 +23,4 @@ Reglas generales de trabajo (iguales en todos los proyectos de Rigoberto): ver `
 ## Este proyecto
 
 - Página estática (un `index.html` y la carpeta `img`). Publicada en Cloudflare (ver el apartado «Hosting» del CLAUDE.md de la raíz).
+- **No tocar ZENOVA con cambios generales** (8 nov 2026, Rigoberto: «Zenova no!»): los 20 puntos antes de publicar se quitaron de ZENOVA; quedó como estaba.

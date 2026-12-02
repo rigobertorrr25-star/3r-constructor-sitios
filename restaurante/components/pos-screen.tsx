@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
-import { sendOrderAction, setBillAction, voidItemAction } from '@/app/actions';
+import { moveItemAction, sendOrderAction, setBillAction, voidItemAction } from '@/app/actions';
 import { elapsedMinutes, formatCop, formatElapsed, formatTime } from '@/lib/format';
 import { isNetworkError, retryDelay } from '@/lib/offline';
 import type { MenuCategory, MenuProduct, OrderItemView } from '@/lib/orders';
@@ -12,7 +12,7 @@ import { describeChoices, isFixed, type OptionGroup } from '@/lib/product-option
 import { ActionForm } from './form-state';
 import { SubmitButton } from './submit-button';
 import { useNow } from './table-board';
-import { Alert, CheckField, Empty, Field, card, inputClass, primaryButton, quietButton } from './ui';
+import { Alert, Empty, Field, card, inputClass, primaryButton, quietButton } from './ui';
 import { PrintBillButton } from './printer-forms';
 import { useLang, useT, useTr } from './i18n';
 
@@ -78,6 +78,7 @@ export function PosScreen({
   waitersCollect = false,
   timeZone,
   printBill = false,
+  moveTables = [],
 }: {
   session: Session;
   rounds: Round[];
@@ -91,6 +92,8 @@ export function PosScreen({
   timeZone: string;
   /** La sede tiene impresora de caja: la precuenta se imprime allá. */
   printBill?: boolean;
+  /** Otras mesas de la sede para pasarles un producto (vacío: no se puede). */
+  moveTables?: MoveTable[];
 }) {
   const now = useNow();
   const t = useT();
@@ -283,7 +286,18 @@ export function PosScreen({
 
         <aside className="space-y-4 lg:sticky lg:top-[132px] lg:self-start">
           <div className={card}>
-            <h2 className="font-display text-[18px] font-bold">{t('Pedido nuevo')}</h2>
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-display text-[18px] font-bold">{t('Pedido nuevo')}</h2>
+              {lines.length > 1 && !queued ? (
+                <button
+                  type="button"
+                  className="text-[13px] text-muted-foreground hover:text-[#ffb4b5]"
+                  onClick={() => window.confirm(t('¿Borrar todo lo que no se ha enviado?')) && setLines([])}
+                >
+                  {t('Borrar todo')}
+                </button>
+              ) : null}
+            </div>
             {lines.length === 0 ? (
               <p className="mt-3 text-[14px] text-muted-foreground">{sent ? t('Ronda {n} enviada. Toca productos para pedir más.', { n: sent }) : t('Toca los productos para agregarlos.')}</p>
             ) : (
@@ -352,7 +366,7 @@ export function PosScreen({
             </p>
             <ul className="mt-3 divide-y divide-white/[0.06]">
               {round.items.map((item) => (
-                <SentRow key={item.id} item={item} sessionId={session.id} canVoid={canVoid && !closed} />
+                <SentRow key={item.id} item={item} sessionId={session.id} canVoid={canVoid && !closed} moveTables={closed ? [] : moveTables} />
               ))}
             </ul>
           </div>
@@ -455,6 +469,15 @@ function CartRow({ line, groups, onChange }: { line: Line; groups: OptionGroup[]
             + {t('Nota')}
           </button>
         ) : null}
+        {/* Si se tocó por error: se quita del pedido (todavía no se ha enviado, no queda rastro). */}
+        <button
+          type="button"
+          className={`${noting ? 'ml-auto' : 'ml-4'} py-1 text-[13px] text-muted-foreground hover:text-[#ffb4b5]`}
+          onClick={() => onChange({ quantity: 0 })}
+          aria-label={t('Quitar {name} del pedido', { name: line.name })}
+        >
+          {t('Quitar')}
+        </button>
       </div>
       {noting ? (
         <input
@@ -470,8 +493,11 @@ function CartRow({ line, groups, onChange }: { line: Line; groups: OptionGroup[]
   );
 }
 
-function SentRow({ item, sessionId, canVoid }: { item: Item; sessionId: string; canVoid: boolean }) {
+type MoveTable = { id: string; number: string; zone: string; busy: boolean };
+
+function SentRow({ item, sessionId, canVoid, moveTables }: { item: Item; sessionId: string; canVoid: boolean; moveTables: MoveTable[] }) {
   const [voiding, setVoiding] = useState(false);
+  const [moving, setMoving] = useState(false);
   const voided = Boolean(item.voidedAt);
   const t = useT();
   return (
@@ -492,14 +518,57 @@ function SentRow({ item, sessionId, canVoid }: { item: Item; sessionId: string; 
             </span>
           )}
           <span className={`text-[14px] ${voided ? 'opacity-50' : ''}`}>{formatCop(item.unitPrice * item.quantity)}</span>
+          {moveTables.length && !voided ? (
+            <button
+              type="button"
+              className="text-[13px] text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                setMoving(!moving);
+                setVoiding(false);
+              }}
+            >
+              {t('Pasar a otra mesa')}
+            </button>
+          ) : null}
           {canVoid && !voided ? (
-            <button type="button" className="text-[13px] text-muted-foreground hover:text-[#ffb4b5]" onClick={() => setVoiding(!voiding)}>
+            <button type="button" className="text-[13px] text-muted-foreground hover:text-[#ffb4b5]" onClick={() => { setVoiding(!voiding); setMoving(false); }}>
               {t('Anular')}
             </button>
           ) : null}
         </div>
       </div>
       {voided && item.voidReason ? <p className="mt-1 text-[13px] text-muted-foreground">{t('Motivo: {reason}', { reason: item.voidReason })}</p> : null}
+      {moving ? (
+        // Pasar el producto (o parte) a otra mesa (6 nov 2026, pedido de Rigoberto).
+        <ActionForm action={moveItemAction} onOk={() => setMoving(false)} className="mt-2 flex flex-wrap items-end gap-2">
+          {() => (
+            <>
+              <input type="hidden" name="itemId" value={item.id} />
+              <input type="hidden" name="sessionId" value={sessionId} />
+              <label className="min-w-[180px] flex-1 text-[13px] text-muted-foreground">
+                {t('¿A qué mesa?')}
+                <select name="toTableId" required defaultValue="" className={`${inputClass} mt-1`}>
+                  <option value="" disabled>
+                    {t('Escoge la mesa')}
+                  </option>
+                  {moveTables.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {t('Mesa {n}', { n: m.number })} · {m.zone} · {m.busy ? t('ocupada') : t('libre')}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {item.quantity > 1 ? (
+                <label className="w-[110px] text-[13px] text-muted-foreground">
+                  {t('¿Cuántos?')}
+                  <input name="quantity" type="number" min={1} max={item.quantity} defaultValue={item.quantity} className={`${inputClass} mt-1`} />
+                </label>
+              ) : null}
+              <SubmitButton pendingText={t('Pasando…')}>{t('Pasar')}</SubmitButton>
+            </>
+          )}
+        </ActionForm>
+      ) : null}
       {voiding ? (
         <ActionForm action={voidItemAction} onOk={() => setVoiding(false)} className="mt-2 flex flex-wrap items-end gap-2">
           {() => (
@@ -509,15 +578,10 @@ function SentRow({ item, sessionId, canVoid }: { item: Item; sessionId: string; 
               <div className="min-w-[220px] flex-1">
                 <Field label={t('Motivo de la anulación')} name="reason" required minLength={3} maxLength={300} placeholder={t('Se equivocó el mesero, cliente cambió…')} />
               </div>
-              <input type="hidden" name="preparedChoice" value="1" />
-              <div className="w-full">
-                <CheckField
-                  name="prepared"
-                  label={t('Ya se había preparado')}
-                  hint={t('Si no se alcanzó a hacer, déjalo sin marcar: sus insumos vuelven al inventario.')}
-                  defaultChecked={false}
-                />
-              </div>
+              {/* El motivo decide (6 nov 2026): equivocación o cambio → vuelve al inventario; otro → pérdida. */}
+              <p className="w-full text-[12.5px] text-muted-foreground">
+                {t('Si el motivo dice que fue una equivocación o un cambio (se equivocó, cambió, error, repetido, no se preparó), los insumos vuelven al inventario y no es pérdida. Con otro motivo (se cayó, se quemó, devolvieron…) queda como pérdida del día.')}
+              </p>
               <SubmitButton tone="danger" pendingText={t('Anulando…')}>
                 {t('Anular')}
               </SubmitButton>

@@ -7,7 +7,25 @@ import { CheckField, Field } from './ui';
 import { useT } from './i18n';
 
 /** El dueño escoge cómo trabaja su negocio. */
-export function WorkModeForm({ waitersCollect, barOnly, suggestedTip }: { waitersCollect: boolean; barOnly: boolean; suggestedTip: number }) {
+export function WorkModeForm({
+  waitersCollect,
+  barOnly,
+  suggestedTip,
+  trackPrep,
+  cashOnly,
+  usdRate,
+  noBase = false,
+  tipsIncluded = false,
+}: {
+  waitersCollect: boolean;
+  barOnly: boolean;
+  suggestedTip: number;
+  trackPrep: boolean;
+  cashOnly: boolean;
+  usdRate: number;
+  noBase?: boolean;
+  tipsIncluded?: boolean;
+}) {
   const t = useT();
   return (
     <ActionForm action={updateWorkModeAction} className="grid gap-3 md:grid-cols-2">
@@ -20,6 +38,42 @@ export function WorkModeForm({ waitersCollect, barOnly, suggestedTip }: { waiter
             defaultChecked={waitersCollect}
           />
           <CheckField name="barOnly" label={t('Solo bar (sin cocina)')} hint={t('Para negocios que solo venden licores y bebidas: se esconde la cocina.')} defaultChecked={barOnly} />
+          <CheckField
+            name="trackPrep"
+            label={t('Cocina y barra marcan sus comandas en pantalla')}
+            hint={t('Quítalo si las comandas le llegan a la cajera y ella avisa: así no se mide cuánto se demoran y el radar de fugas no las cuenta como demoradas.')}
+            defaultChecked={trackPrep}
+          />
+          <CheckField
+            name="cashOnly"
+            label={t('Solo efectivo')}
+            hint={t('Al cobrar solo sale Efectivo (sin datáfono ni transferencia). Al marcarlo, los cobros por datáfono o transferencia de la caja abierta pasan a efectivo; las cajas cerradas no cambian.')}
+            defaultChecked={cashOnly}
+          />
+          <CheckField
+            name="tipsIncluded"
+            label={t('La propina va incluida en lo que paga el cliente')}
+            hint={t('Al cobrar no se suma la propina: el cliente paga la cuenta y de ahí sale la propina. La venta es lo cobrado menos la propina. Al marcarlo, los cobros de la caja abierta pasan a esta regla.')}
+            defaultChecked={tipsIncluded}
+          />
+          <CheckField
+            name="noBase"
+            label={t('Caja sin base')}
+            hint={t('La caja abre en $0 y la base no sale en la caja, los cuadres ni el cierre: solo cuenta el efectivo de la venta. Las cajas que ya se abrieron no cambian.')}
+            defaultChecked={noBase}
+          />
+          <div className="md:max-w-[320px]">
+            <Field
+              label={t('Valor del dólar (pesos)')}
+              name="usdRate"
+              type="number"
+              min={100}
+              max={100000}
+              required
+              defaultValue={usdRate}
+              hint={t('Al cobrar en efectivo se puede recibir dólares: se pasan a pesos con este valor y las vueltas salen en pesos.')}
+            />
+          </div>
           <div className="md:col-span-2 md:max-w-[320px]">
             <Field
               label={t('Propina sugerida (%)')}

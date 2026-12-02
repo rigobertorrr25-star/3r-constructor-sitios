@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState, useTransition } from 'react';
-import { discountAction, payAction, reversePaymentAction, voidDiscountAction } from '@/app/actions';
+import { closeZeroAction, discountAction, payAction, reversePaymentAction, voidDiscountAction, changePaymentMethodAction } from '@/app/actions';
 import type { Checkout, Method } from '@/lib/cash';
 import { formatCop, formatTime } from '@/lib/format';
 import { isNetworkError, retryDelay } from '@/lib/offline';
@@ -33,6 +33,10 @@ export function CheckoutScreen({
   canDiscount = true,
   timeZone,
   printBill = false,
+  cashOnly = false,
+  tipsIncluded = false,
+  usdRate = 3000,
+  canChangeMethod = false,
 }: {
   checkout: View;
   shiftOpen: boolean;
@@ -41,6 +45,14 @@ export function CheckoutScreen({
   canDiscount?: boolean;
   timeZone: string;
   printBill?: boolean;
+  /** El negocio cobra solo en efectivo (6 nov 2026). */
+  cashOnly?: boolean;
+  /** La propina va incluida en lo que paga el cliente (9 nov 2026). */
+  tipsIncluded?: boolean;
+  /** Pesos por dólar, para cobrar con dólares (8 nov 2026). */
+  usdRate?: number;
+  /** Dueño y administrador cambian el medio de un cobro hecho (8 nov 2026). */
+  canChangeMethod?: boolean;
 }) {
   const c = checkout;
   const t = useT();
@@ -54,6 +66,8 @@ export function CheckoutScreen({
   const [tipOn, setTipOn] = useState(c.suggestedTipPercent > 0);
   const [tip, setTip] = useState('');
   const [received, setReceived] = useState('');
+  const [usdOn, setUsdOn] = useState(false);
+  const [usd, setUsd] = useState('');
   const [reference, setReference] = useState('');
   const [clientKey, setClientKey] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -70,8 +84,12 @@ export function CheckoutScreen({
   const value = toInt(amount);
   const suggestedTip = tipFor(value, c.suggestedTipPercent);
   const tipValue = tipOn ? (tip === '' ? suggestedTip : toInt(tip)) : 0;
-  const receivedValue = toInt(received);
-  const change = method === 'cash' && receivedValue ? receivedValue - value - tipValue : null;
+  // Propina incluida en lo que paga el cliente (9 nov 2026, Azul Caribe): no se suma al cobro.
+  const extra = tipsIncluded ? 0 : tipValue;
+  const usdValue = usdOn ? toInt(usd) : 0;
+  // Con dólares, lo recibido en pesos es dólares × el valor del dólar; las vueltas salen en pesos.
+  const receivedValue = usdOn ? usdValue * usdRate : toInt(received);
+  const change = method === 'cash' && receivedValue ? receivedValue - value - extra : null;
 
   // Pago que no alcanzó a llegar por falta de conexión: se reintenta tal cual (mismo identificador = sin cobro doble).
   type Payload = Parameters<typeof payAction>[1];
@@ -90,6 +108,8 @@ export function CheckoutScreen({
       // Pagó una de las partes: quedan las demás.
       setParts((n) => Math.max(1, n - 1));
       setReceived('');
+      setUsd('');
+      setUsdOn(false);
       setReference('');
       setTip('');
       const paid = result.closed ? t('Cuenta pagada y mesa cerrada.') : t('Pago registrado.');
@@ -107,6 +127,7 @@ export function CheckoutScreen({
         amount: value,
         tip: tipValue,
         received: method === 'cash' && receivedValue ? receivedValue : null,
+        usdReceived: method === 'cash' && usdOn && usdValue ? usdValue : null,
         reference,
         clientKey,
       }),
@@ -213,7 +234,7 @@ export function CheckoutScreen({
               <h3 className="mt-6 font-display text-[16px] font-bold">{t('Pagos')}</h3>
               <ul className="mt-2 divide-y divide-white/[0.06] text-[14px]">
                 {c.payments.map((p) => (
-                  <PaymentRow key={p.id} payment={p} sessionId={c.session.id} canReverse={canReverse} timeZone={timeZone} />
+                  <PaymentRow key={p.id} payment={p} sessionId={c.session.id} canReverse={canReverse} canChangeMethod={canChangeMethod} timeZone={timeZone} />
                 ))}
               </ul>
             </>
@@ -252,6 +273,19 @@ export function CheckoutScreen({
               </ActionForm>
             </details>
           ) : null}
+
+          {/* Cuenta en $0 que quedó abierta (100 % de descuento antes del 3 nov 2026): se cierra de un toque. */}
+          {!closed && c.balance <= 0 && c.subtotal > 0 && canDiscount ? (
+            <ActionForm action={closeZeroAction} className="mt-6 space-y-2 rounded-2xl border border-warning/50 bg-warning/[0.05] px-4 py-3">
+              {() => (
+                <>
+                  <input type="hidden" name="sessionId" value={c.session.id} />
+                  <p className="text-[14px]">{t('La cuenta quedó en $0 y la mesa sigue abierta.')}</p>
+                  <SubmitButton pendingText={t('Cerrando…')}>{t('Cerrar mesa (cuenta en $0)')}</SubmitButton>
+                </>
+              )}
+            </ActionForm>
+          ) : null}
         </section>
 
         {!closed && c.balance > 0 && shiftOpen ? (
@@ -274,7 +308,7 @@ export function CheckoutScreen({
               {parts > 1 ? <p className="text-[12.5px] text-muted-foreground">{t('Cada persona paga su parte; la última paga lo que falte.')}</p> : null}
             </div>
             <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label={t('Medio de pago')}>
-              {(Object.keys(METHOD_LABEL) as Method[]).map((m) => (
+              {(cashOnly ? (['cash'] as Method[]) : (Object.keys(METHOD_LABEL) as Method[])).map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -292,7 +326,9 @@ export function CheckoutScreen({
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-sm font-medium">
                 <input type="checkbox" className="size-4 accent-[#8a9bff]" checked={tipOn} onChange={(e) => setTipOn(e.target.checked)} />
-                {t('Propina voluntaria ({percent} % sugerido: {amount})', { percent: c.suggestedTipPercent, amount: formatCop(suggestedTip) })}
+                {tipsIncluded
+                  ? t('De lo cobrado, propina ({percent} % sugerido: {amount})', { percent: c.suggestedTipPercent, amount: formatCop(suggestedTip) })
+                  : t('Propina voluntaria ({percent} % sugerido: {amount})', { percent: c.suggestedTipPercent, amount: formatCop(suggestedTip) })}
               </label>
               {tipOn ? (
                 <input className={inputClass} inputMode="numeric" placeholder={String(suggestedTip)} value={tip} onChange={(e) => setTip(e.target.value)} aria-label={t('Valor de la propina')} />
@@ -300,10 +336,83 @@ export function CheckoutScreen({
             </div>
             ) : null}
             {method === 'cash' ? (
-              <div className="space-y-1.5">
-                <Field label={t('Recibido en efectivo')} name="received" inputMode="numeric" placeholder={String(value + tipValue)} value={received} onChange={(e) => setReceived(e.target.value)} />
+              // Panel de efectivo (28 oct 2026, pedido de Rigoberto): el total en grande, con cuánto paga el cliente y
+              // las vueltas en grande, para que la cajera no haga cuentas.
+              <div className="space-y-3 rounded-2xl border border-white/[0.1] bg-white/[0.03] p-4">
+                <div>
+                  <p className="text-[13px] text-muted-foreground">{t('Total a cobrar')}</p>
+                  <p className="font-display text-[40px] font-bold leading-tight">{formatCop(value + extra)}</p>
+                </div>
+                {/* Pagar con dólares (8 nov 2026, pedido de Rigoberto): al cambio del negocio, vueltas en pesos. */}
+                <label className="flex items-center gap-2 text-[14.5px] font-medium">
+                  <input type="checkbox" className="size-4 accent-[#8a9bff]" checked={usdOn} onChange={(e) => setUsdOn(e.target.checked)} />
+                  {t('Paga en dólares (1 dólar = {rate})', { rate: formatCop(usdRate) })}
+                </label>
+                {usdOn ? (
+                  <div className="space-y-1.5">
+                    <label htmlFor="usd" className="text-sm font-medium">
+                      {t('¿Cuántos dólares entrega? (debe ser al menos {usd})', { usd: `US$ ${Math.ceil((value + extra) / usdRate)}` })}
+                    </label>
+                    <input
+                      id="usd"
+                      className={`${inputClass} py-3 font-display text-[24px] font-bold`}
+                      inputMode="numeric"
+                      placeholder="US$"
+                      value={usd}
+                      onChange={(e) => setUsd(e.target.value.replace(/[^\d]/g, ''))}
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      {[1, 5, 10, 20, 50, 100].map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          onClick={() => setUsd(String(usdValue + b))}
+                          className="rounded-xl border border-white/[0.1] px-3 py-1.5 text-[14px] text-muted-foreground hover:text-foreground"
+                        >
+                          + US$ {b}
+                        </button>
+                      ))}
+                      {usd ? (
+                        <button type="button" onClick={() => setUsd('')} className="rounded-xl px-3 py-1.5 text-[14px] text-muted-foreground hover:text-foreground">
+                          {t('Borrar')}
+                        </button>
+                      ) : null}
+                    </div>
+                    {usdValue ? <p className="text-[14.5px]">{t('US$ {usd} × {rate} = {cop}', { usd: usdValue, rate: formatCop(usdRate), cop: formatCop(usdValue * usdRate) })}</p> : null}
+                  </div>
+                ) : (
+                <div className="space-y-1.5">
+                  <label htmlFor="received" className="text-sm font-medium">
+                    {t('¿Con cuánto paga el cliente?')}
+                  </label>
+                  <input
+                    id="received"
+                    name="received"
+                    className={`${inputClass} py-3 font-display text-[24px] font-bold`}
+                    inputMode="numeric"
+                    placeholder={formatCop(value + extra)}
+                    value={received}
+                    onChange={(e) => setReceived(e.target.value.replace(/[^\d]/g, ''))}
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {cashSuggestions(value + extra).map((v, i) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setReceived(String(v))}
+                        className={`rounded-xl border px-3 py-1.5 text-[14px] ${receivedValue === v ? 'border-primary bg-primary/15' : 'border-white/[0.1] text-muted-foreground hover:text-foreground'}`}
+                      >
+                        {i === 0 ? t('Exacto') : formatCop(v)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                )}
                 {change !== null ? (
-                  <p className={`text-[15px] font-semibold ${change < 0 ? 'text-[#ffb4b5]' : 'text-success'}`}>{change < 0 ? t('Faltan {amount}', { amount: formatCop(-change) }) : t('Vueltas: {amount}', { amount: formatCop(change) })}</p>
+                  <div className={`rounded-2xl px-4 py-3 ${change < 0 ? 'bg-destructive/15' : 'bg-success/15'}`} role="status">
+                    <p className="text-[13px] text-muted-foreground">{change < 0 ? t('Faltan') : t('Vueltas para el cliente')}</p>
+                    <p className={`font-display text-[40px] font-bold leading-tight ${change < 0 ? 'text-[#ffb4b5]' : 'text-success'}`}>{formatCop(Math.abs(change))}</p>
+                  </div>
                 ) : null}
               </div>
             ) : (
@@ -311,8 +420,8 @@ export function CheckoutScreen({
             )}
             <div className="rounded-2xl bg-white/[0.04] p-3 text-[14.5px]">
               <Row label={t('Abona a la cuenta')} value={formatCop(value)} />
-              {c.suggestedTipPercent > 0 ? <Row label={t('Propina')} value={formatCop(tipValue)} /> : null}
-              <Row label={t('Total a cobrar')} value={formatCop(value + tipValue)} strong />
+              {c.suggestedTipPercent > 0 ? <Row label={tipsIncluded ? t('De eso, propina') : t('Propina')} value={formatCop(tipValue)} /> : null}
+              <Row label={t('Total a cobrar')} value={formatCop(value + extra)} strong />
             </div>
             {queued ? (
               <div role="status" className="space-y-2 rounded-2xl border border-warning/40 bg-warning/10 px-4 py-3 text-[14px] text-warning">
@@ -340,6 +449,17 @@ export function CheckoutScreen({
   );
 }
 
+/** Con cuánto suele pagar un cliente: exacto y los billetes redondos de arriba (10, 20, 50 y 100 mil). */
+function cashSuggestions(due: number) {
+  if (due <= 0) return [];
+  const out = [due];
+  for (const step of [10_000, 20_000, 50_000, 100_000]) {
+    const v = Math.ceil(due / step) * step;
+    if (!out.includes(v)) out.push(v);
+  }
+  return out.slice(0, 5);
+}
+
 function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
     <div className="flex justify-between gap-3">
@@ -349,8 +469,21 @@ function Row({ label, value, strong }: { label: string; value: string; strong?: 
   );
 }
 
-function PaymentRow({ payment: p, sessionId, canReverse, timeZone }: { payment: View['payments'][number]; sessionId: string; canReverse: boolean; timeZone: string }) {
+function PaymentRow({
+  payment: p,
+  sessionId,
+  canReverse,
+  canChangeMethod,
+  timeZone,
+}: {
+  payment: View['payments'][number];
+  sessionId: string;
+  canReverse: boolean;
+  canChangeMethod: boolean;
+  timeZone: string;
+}) {
   const [reversing, setReversing] = useState(false);
+  const [changing, setChanging] = useState(false);
   const t = useT();
   const lang = useLang();
   return (
@@ -367,13 +500,46 @@ function PaymentRow({ payment: p, sessionId, canReverse, timeZone }: { payment: 
         </span>
         {p.reversed ? (
           <span className="rounded-full bg-destructive/15 px-2.5 py-0.5 text-[12px] text-[#ffb4b5]">{t('Reversado')}</span>
-        ) : canReverse ? (
-          <button type="button" className="text-[13px] text-muted-foreground hover:text-[#ffb4b5]" onClick={() => setReversing(!reversing)}>
-            {t('Reversar')}
-          </button>
-        ) : null}
+        ) : (
+          <span className="flex items-center gap-3">
+            {canChangeMethod ? (
+              <button type="button" className="text-[13px] text-muted-foreground hover:text-foreground" onClick={() => setChanging(!changing)}>
+                {t('Cambiar medio')}
+              </button>
+            ) : null}
+            {canReverse ? (
+              <button type="button" className="text-[13px] text-muted-foreground hover:text-[#ffb4b5]" onClick={() => setReversing(!reversing)}>
+                {t('Reversar')}
+              </button>
+            ) : null}
+          </span>
+        )}
       </div>
       {p.reverseReason ? <p className="text-[12.5px] text-muted-foreground">{t('Motivo: {reason}', { reason: p.reverseReason })}</p> : null}
+      {changing ? (
+        // Cambiar el medio de un cobro ya hecho (8 nov 2026): dueño y administrador, también en cajas cerradas.
+        <ActionForm action={changePaymentMethodAction} onOk={() => setChanging(false)} className="mt-2 flex flex-wrap items-end gap-2">
+          {() => (
+            <>
+              <input type="hidden" name="paymentId" value={p.id} />
+              <input type="hidden" name="sessionId" value={sessionId} />
+              <label className="text-[13px] text-muted-foreground">
+                {t('Fue por')}
+                <select name="method" defaultValue={p.method === 'cash' ? 'transfer' : 'cash'} className={`${inputClass} mt-1`}>
+                  {(Object.keys(METHOD_LABEL) as Method[])
+                    .filter((m) => m !== p.method)
+                    .map((m) => (
+                      <option key={m} value={m}>
+                        {t(METHOD_LABEL[m])}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <SubmitButton pendingText={t('Guardando…')}>{t('Cambiar')}</SubmitButton>
+            </>
+          )}
+        </ActionForm>
+      ) : null}
       {reversing ? (
         <ActionForm action={reversePaymentAction} onOk={() => setReversing(false)} className="mt-2 flex flex-wrap items-end gap-2">
           {() => (

@@ -191,6 +191,38 @@ ALTER TABLE businesses ADD COLUMN IF NOT EXISTS suggested_tip INT NOT NULL DEFAU
 -- Forma de trabajo: «cada mesero cobra sus mesas» (sin cajero) y «solo bar» (sin cocina). Las prende el dueño en Sedes.
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS waiters_collect BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS bar_only BOOLEAN NOT NULL DEFAULT FALSE;
+-- Cocina y barra marcan sus comandas en pantalla (Preparando / Listo). En Azul Caribe no (31 oct 2026): las comandas le
+-- llegan a la cajera y ella avisa; sin marcar, el radar las veía como demoradas. Apagado, no se mide su tiempo.
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS track_prep BOOLEAN NOT NULL DEFAULT TRUE;
+-- Direcciones del wifi del local (6 nov 2026): si hay alguna, el equipo (menos dueño y administrador) solo entra desde ellas.
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS allowed_ips TEXT[] NOT NULL DEFAULT '{}';
+-- Solo efectivo (6 nov 2026, Azul Caribe): al cobrar no se ofrece datáfono ni transferencia.
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS cash_only BOOLEAN NOT NULL DEFAULT FALSE;
+-- Caja sin base (8 nov 2026, Rigoberto para Azul Caribe: «elimíname la base»): la caja abre en $0 y la base no se muestra.
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS no_base BOOLEAN NOT NULL DEFAULT FALSE;
+-- La propina va incluida en lo que paga el cliente (9 nov 2026, Azul Caribe: «en 370.400 ya están las propinas, no lo sumes»):
+-- el cobro no suma la propina; la venta es lo cobrado menos la propina. Cada pago guarda cómo se cobró.
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS tips_included BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS tip_included BOOLEAN NOT NULL DEFAULT FALSE;
+-- Cobro en dólares (8 nov 2026, pedido de Rigoberto: «agrega la opción de montar dólares, al cambio a 3000»).
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS usd_rate INT NOT NULL DEFAULT 3000;
+-- Un pago en efectivo que el cliente hizo con dólares: cuántos dólares entregó y a qué cambio. Las vueltas salen en pesos.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS usd_received INT;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS usd_rate INT;
+-- Dólares al cerrar la caja (8 nov 2026): los que debían estar (los recibidos en el turno) y los que se contaron.
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS expected_usd INT;
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS counted_usd INT;
+-- Contar la caja con la propina adentro (9 nov 2026, pedido de Azul Caribe por Rigoberto: «la propina debe descontarse del
+-- total de la venta para que al momento del arqueo todo cuadre»). Las cajas viejas quedan con la cuenta de antes (propina ya
+-- entregada); la caja abierta y las nuevas cuentan todo junto y después se descuenta la propina.
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS tips_in_drawer BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE cash_shifts SET tips_in_drawer = TRUE WHERE closed_at IS NULL AND staff_id IS NULL AND NOT tips_in_drawer;
+-- Corrección de un cierre ya hecho (4 nov 2026): quién, cuándo y por qué. Lo que decía antes queda en la auditoría.
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS corrected_by UUID REFERENCES staff(id);
+-- Una entrada o salida de efectivo eliminada al corregir un cierre (6 nov 2026): no cuenta, pero no se borra.
+ALTER TABLE cash_movements ADD COLUMN IF NOT EXISTS voided_at TIMESTAMPTZ;
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS corrected_at TIMESTAMPTZ;
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS correction_reason VARCHAR(300);
 
 -- Turno de caja de una sede: se abre con una base en efectivo y se cierra contando la plata.
 CREATE TABLE IF NOT EXISTS cash_shifts (
@@ -371,6 +403,35 @@ BEGIN
     UPDATE expenses SET kind = 'supplies' WHERE category = 'suppliers';
   END IF;
 END $$;
+
+-- Formulario diario de Rigoberto (28 oct 2026): cada factura lleva su número, de dónde salió la plata (caja, caja
+-- fuerte, sobre de la cocina, sobre del bar u otro) y si todavía no se paga, su fecha de vencimiento (paid_from vacío =
+-- por pagar). Al crear la columna, lo que ya estaba queda pagado: de la caja si salió de ella, si no «otro».
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(40);
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS due_on DATE;
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'expenses' AND column_name = 'paid_from') THEN
+    ALTER TABLE expenses ADD COLUMN paid_from VARCHAR(10) CHECK (paid_from IN ('cash', 'safe', 'kitchen', 'bar', 'other'));
+    UPDATE expenses SET paid_from = CASE WHEN paid_from_cash THEN 'cash' ELSE 'other' END, paid_at = created_at;
+  END IF;
+END $$;
+
+-- Pérdidas del día que no son del inventario (se rompió un vaso, se dañó un plato): descripción y valor estimado.
+-- Nada se borra: se anulan.
+CREATE TABLE IF NOT EXISTS losses (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  location_id UUID NOT NULL REFERENCES locations(id) ON DELETE CASCADE,
+  description VARCHAR(200) NOT NULL,
+  amount      BIGINT NOT NULL CHECK (amount >= 0),
+  created_by  UUID NOT NULL REFERENCES staff(id),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  voided_at   TIMESTAMPTZ,
+  voided_by   UUID REFERENCES staff(id)
+);
+CREATE INDEX IF NOT EXISTS idx_losses_location ON losses (location_id, created_at);
 
 -- ───────── módulo 11: clientes, reservas y menú QR ─────────
 
@@ -565,6 +626,14 @@ ALTER TABLE menu_products ADD COLUMN IF NOT EXISTS description_en VARCHAR(200);
 -- de la línea del pedido, que por eso ahora es más larga.
 ALTER TABLE menu_products ADD COLUMN IF NOT EXISTS option_groups JSONB;
 ALTER TABLE order_items ALTER COLUMN notes TYPE VARCHAR(300);
+-- Observaciones del día al cerrar la caja (se cayó un vaso, se devolvió un plato…): más espacio (28 oct 2026).
+ALTER TABLE cash_shifts ALTER COLUMN notes TYPE VARCHAR(1500);
+-- Al cerrar, el efectivo se reparte: sobre para la cocina, sobre para el bar y caja fuerte; lo demás queda en la caja.
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS envelope_kitchen BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS envelope_bar BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS safe_amount BIGINT NOT NULL DEFAULT 0;
+-- Arqueo al cerrar: cuántos billetes y monedas de cada uno (llaves «b50000», «c500»…); el contado es su suma.
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS cash_count JSONB;
 
 -- Foto de cada producto de la carta (la sube quien edita la carta); se ve en la carta QR y al tomar pedidos.
 CREATE TABLE IF NOT EXISTS product_photos (
@@ -616,7 +685,7 @@ CREATE TABLE IF NOT EXISTS print_jobs (
   business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
   location_id UUID NOT NULL REFERENCES locations(id) ON DELETE CASCADE,
   printer_id  UUID NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
-  kind        VARCHAR(12) NOT NULL CHECK (kind IN ('comanda', 'anulacion', 'precuenta', 'cierre', 'prueba')),
+  kind        VARCHAR(12) NOT NULL CHECK (kind IN ('comanda', 'anulacion', 'precuenta', 'cierre', 'ventas', 'dia', 'prueba')),
   title       VARCHAR(160) NOT NULL,
   data        BYTEA NOT NULL,
   preview     TEXT NOT NULL,
@@ -629,6 +698,9 @@ CREATE TABLE IF NOT EXISTS print_jobs (
   printed_at  TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS print_jobs_queue ON print_jobs (location_id, status, created_at);
+-- «Ventas por categoría» sale con el cierre de caja (28 oct 2026).
+ALTER TABLE print_jobs DROP CONSTRAINT IF EXISTS print_jobs_kind_check;
+ALTER TABLE print_jobs ADD CONSTRAINT print_jobs_kind_check CHECK (kind IN ('comanda', 'anulacion', 'precuenta', 'cierre', 'ventas', 'dia', 'prueba'));
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS print_token_hash VARCHAR(64);
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS print_agent_seen_at TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_print_token ON locations (print_token_hash) WHERE print_token_hash IS NOT NULL;

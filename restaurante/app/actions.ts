@@ -1,5 +1,6 @@
 'use server';
 
+import { addLocationNetwork, canWorkFrom, removeLocationNetwork } from '@/lib/local-network';
 import { importMenu, parseMenuText } from '@/lib/menu-import';
 import { importRecipes, parseRecipesText } from '@/lib/recipe-import';
 import { matchPhotosWithAi, readReceiptWithAi, readStockWithAi, readWithAi, type ReadKind } from '@/lib/ai-read';
@@ -22,21 +23,22 @@ import {
   requireStaff,
   staffSessionValue,
 } from '@/lib/auth';
-import { homeOf } from '@/lib/permissions';
+import { can, homeOf, ownStation } from '@/lib/permissions';
 import { moveTicket } from '@/lib/kds';
 import { saveFiscal, setInvoiceCustomer } from '@/lib/invoices';
 import { createAppointment, payAppointment, saveService, setAppointmentStatus } from '@/lib/appointments';
 import { getBrief } from '@/lib/brief';
 import { createReservation, requestReservation, seatReservation, updatePublicSettings, updateReservation } from '@/lib/reservations';
-import { addExpense, voidExpense, type PurchaseLine } from '@/lib/finance';
+import { addExpense, payExpense, voidExpense, type PurchaseLine } from '@/lib/finance';
+import { addLoss, voidLoss } from '@/lib/losses';
 import { itemsForPurchase, listItems, registerCount, registerPurchase, registerWaste, saveItem, saveRecipe } from '@/lib/inventory';
-import { addMovement, applyDiscount, closeShift, openShift, pay, reversePayment, voidDiscount } from '@/lib/cash';
-import { getMenu, saveCategory, setCategoryStations, saveProduct, sendOrder, setProductAvailable, voidItem, type CartLine } from '@/lib/orders';
+import { addMovement, applyDiscount, closeShift, closeZeroBalance, correctClosing, moveCashPayment, openShift, pay, reversePayment, voidDiscount, correctMovement, changePaymentMethod, changeDayToCash, correctOpening } from '@/lib/cash';
+import { getMenu, saveCategory, setCategoryStations, saveProduct, sendOrder, setProductAvailable, voidItem, type CartLine, moveItem } from '@/lib/orders';
 import { allow, clientIp } from '@/lib/rate-limit';
 import { clearInventory, clearMenu, clearSales } from '@/lib/sales-reset';
 import { removeBackground, saveBackground, setFloorBackground } from '@/lib/backgrounds';
 import { removeProductPhoto, saveProductPhoto } from '@/lib/product-photos';
-import { createAgentCode, enqueueClosing, printBill, printTest, removePrinter, reprint, savePrinter } from '@/lib/printing';
+import { createAgentCode, enqueueClosing, enqueueDayClosing, printBill, printTest, removePrinter, reprint, savePrinter } from '@/lib/printing';
 import {
   AppError,
   closeTable,
@@ -217,6 +219,8 @@ export async function staffLoginAction(_prev: FormState, formData: FormData): Pr
     return fail(await messageOf(error), formData);
   }
   if (result.kind === 'choose-location') return { locations: result.locations, values: { code: text(formData, 'code') } };
+  if (!(await canWorkFrom({ role: result.role, locationId: result.locationId }, ip)))
+    return fail(await trServer('Solo puedes entrar desde el wifi del local. Conéctate al wifi y vuelve a intentar.'), formData);
   const jar = await cookies();
   const session = staffSessionValue(result.staffId, result.locationId, result.epoch);
   jar.set(STAFF_COOKIE, session.value, cookieOptions(session.maxAge));
@@ -581,6 +585,18 @@ export async function saveProductAction(_prev: FormState, formData: FormData): P
 }
 
 /** Agotado / disponible (botón, no formulario). */
+/** Carta → «Todo a cocina» / «Todo a barra» en una categoría: ella y todos sus productos van a esa estación. */
+export async function moveCategoryAction(categoryId: string, station: string): Promise<string | null> {
+  const staff = await requireStaff();
+  try {
+    await setCategoryStations(staff, [{ id: categoryId, station }]);
+  } catch (error) {
+    return await messageOf(error);
+  }
+  revalidatePath('/app/carta');
+  return null;
+}
+
 export async function setAvailableAction(productId: string, available: boolean): Promise<string | null> {
   const staff = await requireStaff();
   try {
@@ -603,6 +619,17 @@ export async function sendOrderAction(sessionId: string, lines: CartLine[], clie
   } catch (error) {
     return { error: await messageOf(error) };
   }
+}
+
+export async function moveItemAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const q = Number(text(formData, 'quantity') || '0');
+  return run(
+    formData,
+    () => moveItem(staff, text(formData, 'itemId'), text(formData, 'toTableId'), q || undefined),
+    ['/app', `/app/mesa/${text(formData, 'sessionId')}`, '/app/caja'],
+    'Producto pasado a la otra mesa.',
+  );
 }
 
 export async function voidItemAction(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -644,13 +671,55 @@ export async function openShiftAction(_prev: FormState, formData: FormData): Pro
 }
 
 /** Cierra la caja y lleva al cuadre de ese turno (esperado, contado y diferencia). */
+/** Corregir un cierre ya hecho (dueño o administrador, con motivo). */
+export async function correctClosingAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const shiftId = text(formData, 'shiftId');
+  const optional = (name: string) => (text(formData, name) ? pesos(formData, name) : 0);
+  return run(
+    formData,
+    () =>
+      correctClosing(staff, shiftId, {
+        countedCash: pesos(formData, 'countedCash'),
+        reason: text(formData, 'reason'),
+        envelopeKitchen: optional('envelopeKitchen'),
+        envelopeBar: optional('envelopeBar'),
+        safeAmount: optional('safeAmount'),
+        cashCount: (() => {
+          try {
+            return JSON.parse(text(formData, 'cashCount') || 'null');
+          } catch {
+            return null;
+          }
+        })(),
+      }),
+    [`/app/caja/turno/${shiftId}`, '/app/caja', '/app/caja/dia'],
+    'Cierre corregido.',
+  );
+}
+
 export async function closeShiftAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const staff = await requireStaff();
   let shiftId = '';
   const state = await run(
     formData,
     async () => {
-      shiftId = (await closeShift(staff, pesos(formData, 'countedCash'), text(formData, 'notes'))).shiftId;
+      const optional = (name: string) => (text(formData, name) ? pesos(formData, name) : 0);
+      shiftId = (
+        await closeShift(staff, pesos(formData, 'countedCash'), text(formData, 'notes'), {
+          envelopeKitchen: optional('envelopeKitchen'),
+          envelopeBar: optional('envelopeBar'),
+          safeAmount: optional('safeAmount'),
+          countedUsd: text(formData, 'countedUsd') ? Number(text(formData, 'countedUsd').replace(/[^\d]/g, '')) : null,
+          cashCount: (() => {
+            try {
+              return JSON.parse(text(formData, 'cashCount') || 'null');
+            } catch {
+              return null;
+            }
+          })(),
+        })
+      ).shiftId;
     },
     ['/app/caja'],
   );
@@ -671,8 +740,13 @@ export async function updateWorkModeAction(_prev: FormState, formData: FormData)
         waitersCollect: formData.get('waitersCollect') === 'on',
         barOnly: formData.get('barOnly') === 'on',
         suggestedTip: int(formData, 'suggestedTip'),
+        trackPrep: formData.get('trackPrep') === 'on',
+        cashOnly: formData.get('cashOnly') === 'on',
+        noBase: formData.get('noBase') === 'on',
+        tipsIncluded: formData.get('tipsIncluded') === 'on',
+        usdRate: formData.get('usdRate') ? int(formData, 'usdRate') : undefined,
       }),
-    ['/app', '/app/sedes', '/app/meseros', '/app/mi-cuenta'],
+    ['/app', '/app/sedes', '/app/meseros', '/app/mi-cuenta', '/app/caja'],
     'Guardado.',
   );
 }
@@ -706,6 +780,37 @@ export async function movementAction(_prev: FormState, formData: FormData): Prom
   return run(formData, () => addMovement(staff, { kind: text(formData, 'kind'), amount: pesos(formData, 'amount'), reason: text(formData, 'reason') }), ['/app/caja'], 'Registrado.');
 }
 
+/** Cierre con faltante: «Se sacó plata para pagar algo». Sale de la caja abierta con el motivo «Pago: …». */
+export async function cashPaidOutAction(amount: number, what: string): Promise<string | null> {
+  const staff = await requireStaff();
+  try {
+    await addMovement(staff, { kind: 'out', amount, reason: what.trim() ? `Pago: ${what.trim()}` : '' });
+  } catch (error) {
+    return await messageOf(error);
+  }
+  revalidatePath('/app/caja');
+  return null;
+}
+
+/** Cierre con faltante: un cobro marcado en efectivo que fue por transferencia o datáfono (todo o una parte). */
+export async function moveCashPaymentAction(paymentId: string, method: string, amount: number): Promise<string | null> {
+  const staff = await requireStaff();
+  try {
+    await moveCashPayment(staff, paymentId, { method, amount });
+  } catch (error) {
+    return await messageOf(error);
+  }
+  revalidatePath('/app/caja');
+  return null;
+}
+
+/** Cierra una mesa que quedó en $0 y abierta (p. ej. con 100 % de descuento antes del 3 nov 2026). */
+export async function closeZeroAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const sessionId = text(formData, 'sessionId');
+  return run(formData, () => closeZeroBalance(staff, sessionId), [`/app/caja/mesa/${sessionId}`, '/app/caja', '/app'], 'Mesa cerrada.');
+}
+
 export async function discountAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const staff = await requireStaff();
   const sessionId = text(formData, 'sessionId');
@@ -714,7 +819,7 @@ export async function discountAction(_prev: FormState, formData: FormData): Prom
   return run(
     formData,
     () => applyDiscount(staff, sessionId, { percent: kind === 'percent' ? value : null, amount: kind === 'amount' ? value : null, reason: text(formData, 'reason') }),
-    [`/app/caja/mesa/${sessionId}`, '/app/caja'],
+    [`/app/caja/mesa/${sessionId}`, '/app/caja', '/app'],
     'Descuento aplicado.',
   );
 }
@@ -727,7 +832,7 @@ export async function voidDiscountAction(_prev: FormState, formData: FormData): 
 /** Cobro (no es un formulario simple: lleva su identificador para no cobrar dos veces). */
 export async function payAction(
   sessionId: string,
-  input: { method: string; amount: number; tip: number; received: number | null; reference: string; clientKey: string },
+  input: { method: string; amount: number; tip: number; received: number | null; reference: string; clientKey: string; usdReceived?: number | null },
 ): Promise<{ error?: string; change?: number | null; closed?: boolean }> {
   const staff = await requireStaff();
   try {
@@ -827,7 +932,7 @@ export async function bulkStockAction(_prev: FormState, formData: FormData): Pro
 /** Inventario → «Llenar con una foto»: la IA cuenta lo que ve en la foto y llena la tabla (la persona revisa y guarda). */
 export async function readStockAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const staff = await requireStaff('inventory.load');
-  const area = text(formData, 'area');
+  const area = (can(staff.role, 'inventory.manage') ? null : ownStation(staff.role)) ?? text(formData, 'area');
   try {
     const files = await Promise.all(
       formData
@@ -903,6 +1008,9 @@ export async function addExpenseAction(_prev: FormState, formData: FormData): Pr
         amount: pesos(formData, 'amount'),
         spentOn: text(formData, 'spentOn'),
         paidFromCash: formData.get('paidFromCash') === 'on',
+        paidFrom: text(formData, 'paidFrom') || undefined,
+        invoiceNumber: text(formData, 'invoiceNumber'),
+        dueOn: text(formData, 'dueOn'),
         photo,
         lines: purchaseLines(formData),
         bags: formData.get('bags') ? pesos(formData, 'bags') : 0,
@@ -910,6 +1018,29 @@ export async function addExpenseAction(_prev: FormState, formData: FormData): Pr
     ['/app/finanzas', '/app/caja', '/app/facturas', '/app/inventario'],
     'Gasto registrado.',
   );
+}
+
+/** Caja → «Pérdidas del día»: se rompió un vaso, se dañó un plato… con su valor estimado. */
+export async function addLossAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  return run(formData, () => addLoss(staff, { description: text(formData, 'description'), amount: pesos(formData, 'amount') }), ['/app/caja'], 'Pérdida anotada.');
+}
+
+export async function voidLossAction(lossId: string): Promise<string | null> {
+  const staff = await requireStaff();
+  try {
+    await voidLoss(staff, lossId);
+  } catch (error) {
+    return await messageOf(error);
+  }
+  revalidatePath('/app/caja');
+  return null;
+}
+
+/** Facturas → «Facturas por pagar» → «Marcar pagada». */
+export async function payExpenseAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  return run(formData, () => payExpense(staff, text(formData, 'expenseId'), text(formData, 'paidFrom')), ['/app/facturas', '/app/caja', '/app/finanzas'], 'Factura marcada como pagada.');
 }
 
 /** Los productos de la factura que van al inventario (campo «lines», JSON que arma la pantalla). */
@@ -937,6 +1068,7 @@ export async function readReceiptAction(_prev: FormState, formData: FormData): P
       message: await trServer('Listo: revisa lo que leyó la IA, corrige lo que haga falta y guarda.'),
       values: {
         supplier: r.supplier,
+        invoiceNumber: r.invoiceNumber,
         amount: r.total ? String(r.total) : '',
         spentOn: r.date ?? '',
         category: r.category,
@@ -952,7 +1084,7 @@ export async function readReceiptAction(_prev: FormState, formData: FormData): P
 
 export async function voidExpenseAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const staff = await requireStaff();
-  return run(formData, () => voidExpense(staff, text(formData, 'expenseId'), text(formData, 'reason')), ['/app/finanzas', '/app/caja'], 'Gasto anulado.');
+  return run(formData, () => voidExpense(staff, text(formData, 'expenseId'), text(formData, 'reason')), ['/app/finanzas', '/app/caja', '/app/facturas'], 'Factura anulada.');
 }
 
 // ───────── reservas ─────────
@@ -1028,17 +1160,6 @@ export async function requestReservationAction(_prev: FormState, formData: FormD
 // ───────── resumen con IA ─────────
 
 /** Vuelve a escribir el resumen del día (por ejemplo, al cerrar la noche con todas las ventas). */
-export async function refreshBriefAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const staff = await requireStaff();
-  if (!allow(`brief:${staff.businessId}`, 10, 60 * 60_000)) return { error: await trServer('Ya se reescribió varias veces en la última hora. Intenta más tarde.') };
-  const lang = await getLang();
-  return run(
-    formData,
-    () => getBrief(staff, { day: text(formData, 'day'), locationId: optionalId(formData, 'scope'), timeZone: staff.timezone, refresh: true, lang }),
-    ['/app/tablero'],
-  );
-}
-
 // ───────── servicios y citas ─────────
 
 export async function saveServiceAction(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -1226,7 +1347,90 @@ export async function createAgentCodeAction(_prev: FormState, formData: FormData
   return state?.error ? state : { ok: Date.now(), message: code };
 }
 
+/** «Imprimir cierre» en la pantalla del cuadre: vuelve a mandar el cierre completo a la impresora de caja. */
+export async function printClosingAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff('cash.operate');
+  return run(
+    formData,
+    async () => {
+      if (!(await enqueueClosing(staff, text(formData, 'shiftId')))) throw new AppError('CONFLICT', 'Esta sede no tiene impresora de caja. Agrégala en Impresoras.');
+    },
+    [],
+    'Cierre y formulario diario enviados a la impresora de caja.',
+  );
+}
+
+/** Cuadre del día (dos cajeras al día, 30 oct 2026): los turnos del día sumados, a la impresora de caja. */
+export async function printDayAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff('cash.operate');
+  return run(
+    formData,
+    async () => {
+      if (!(await enqueueDayClosing(staff, text(formData, 'date')))) throw new AppError('CONFLICT', 'Esta sede no tiene impresora de caja. Agrégala en Impresoras.');
+    },
+    [],
+    'Cuadre del día enviado a la impresora de caja.',
+  );
+}
+
 export async function printBillAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const staff = await requireStaff();
   return run(formData, () => printBill(staff, text(formData, 'sessionId')), [], 'Precuenta enviada a la impresora de caja.');
+}
+
+export async function correctMovementAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const remove = formData.get('remove') === 'on';
+  return run(
+    formData,
+    () => correctMovement(staff, text(formData, 'movementId'), { amount: remove ? 0 : int(formData, 'amount'), reason: text(formData, 'reason') }),
+    ['/app/caja', `/app/caja/turno/${text(formData, 'shiftId')}`, '/app/caja/dia'],
+    remove ? 'Movimiento eliminado.' : 'Movimiento corregido.',
+  );
+}
+
+export async function addNetworkAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff('locations.manage');
+  const ip = await clientIp();
+  return run(formData, () => addLocationNetwork(staff, ip), ['/app/sedes'], 'Listo: el equipo ya solo entra desde este wifi.');
+}
+
+export async function removeNetworkAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff('locations.manage');
+  return run(formData, () => removeLocationNetwork(staff, text(formData, 'key')), ['/app/sedes'], 'Conexión quitada.');
+}
+
+export async function changePaymentMethodAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  return run(
+    formData,
+    () => changePaymentMethod(staff, text(formData, 'paymentId'), text(formData, 'method')),
+    ['/app/caja', `/app/caja/mesa/${text(formData, 'sessionId')}`, '/app/caja/dia', '/app/cuentas'],
+    'Medio de pago cambiado.',
+  );
+}
+
+export async function changeDayToCashAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  try {
+    const n = await changeDayToCash(staff, text(formData, 'date'));
+    revalidatePath('/app/caja');
+    revalidatePath('/app/caja/dia');
+    revalidatePath('/app/cuentas');
+    return { ok: Date.now(), message: n ? (await trServer('Listo: {n} cobros pasaron a efectivo.')).replace('{n}', String(n)) : await trServer('No había cobros por datáfono ni transferencia ese día.') };
+  } catch (error) {
+    return { error: await messageOf(error) };
+  }
+}
+
+/** Corregir la base de una caja (11 nov 2026). Dueño y administrador. */
+export async function correctOpeningAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireStaff();
+  const shiftId = text(formData, 'shiftId');
+  return run(
+    formData,
+    () => correctOpening(staff, shiftId, { amount: pesos(formData, 'amount'), reason: text(formData, 'reason') }),
+    ['/app/caja', `/app/caja/turno/${shiftId}`, '/app/caja/dia'],
+    'Base corregida.',
+  );
 }

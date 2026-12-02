@@ -3,10 +3,15 @@
 // local los pide con el código de la sede y los manda a cada impresora. Si la impresora falla, se reintenta y queda a la
 // vista en la pantalla de Impresoras para reimprimir.
 import { createHash, randomBytes } from 'node:crypto';
-import { getBill, METHOD_LABEL, METHODS, loadShiftSummary, suggestedTipFor } from './cash';
+import { dayShifts, getBill, METHOD_LABEL, METHODS, loadShiftSummary, suggestedTipFor, workMode } from './cash';
+import { dayTotals, shiftDifference } from './cash-day';
+import { closingInventory, dailyForm, shiftIncidents, shiftSalesByCategory, shortQuantity, sumAmounts, tipOfSales } from './closing-report';
+import { AREA_LABEL } from './inventory';
+import { cashCountLines } from './cash-count';
 import { query, transaction, type Db } from './db';
-import { anulacion, cierre, comanda, precuenta, prueba, type Ticket } from './escpos';
+import { anulacion, cierre, comanda, cuadreDia, precuenta, prueba, ventasCategoria, type PrecuentaInput, type Ticket } from './escpos';
 import { formatCop, formatDateTime, formatTime } from './format';
+import { todayIn } from './finance';
 import { AppError, audit, isUuid, requirePermission, type Actor } from './store';
 
 export type Target = 'kitchen' | 'bar' | 'cashier' | 'orders';
@@ -265,6 +270,13 @@ export async function enqueueVoid(db: Db, who: Who & Pick<Actor, 'name'>, itemId
 }
 
 /** Precuenta a la impresora de caja. */
+export function billTip(bill: { balance: number; total: number; tips: number; suggestedTipPercent: number }, onBalance: number): PrecuentaInput['tip'] {
+  if (bill.balance > 0) return { label: `Propina sugerida (${bill.suggestedTipPercent} %)`, amount: formatCop(onBalance), totalLabel: 'Total con propina', withTip: formatCop(bill.balance + onBalance) };
+  if (bill.tips > 0) return { label: 'Propina / servicio', amount: formatCop(bill.tips), totalLabel: 'Total pagado', withTip: formatCop(bill.total + bill.tips) };
+  const tip = suggestedTipFor(bill.total, bill.suggestedTipPercent);
+  return { label: `Propina sugerida (${bill.suggestedTipPercent} %)`, amount: formatCop(tip), totalLabel: 'Total con propina', withTip: formatCop(bill.total + tip) };
+}
+
 export async function printBill(actor: Actor, sessionId: string) {
   requirePermission(actor, 'tables.bill');
   const bill = await getBill(actor, sessionId);
@@ -286,7 +298,9 @@ export async function printBill(actor: Actor, sessionId: string) {
         total: formatCop(bill.total),
         paid: bill.paid ? formatCop(bill.paid) : null,
         balance: bill.paid && bill.balance > 0 ? formatCop(bill.balance) : null,
-        tip: bill.balance > 0 && bill.suggestedTipPercent > 0 ? { percent: bill.suggestedTipPercent, amount: formatCop(tip), withTip: formatCop(bill.balance + tip) } : null,
+        // El 10 % sale siempre en el papel (5 nov 2026, Rigoberto: «imprimí la factura y no aparece el valor de servicio»):
+        // antes de cobrar, sobre lo que falta; ya cobrada, la propina que se marcó o, si no se marcó, la sugerida del total.
+        tip: bill.suggestedTipPercent > 0 || bill.tips > 0 ? billTip(bill, tip) : null,
       }),
     );
     if (!n) throw new AppError('CONFLICT', 'Esta sede no tiene impresora de caja. Agrégala en Impresoras.');
@@ -298,13 +312,27 @@ export async function printBill(actor: Actor, sessionId: string) {
 export async function enqueueClosing(actor: Actor, shiftId: string, waiter?: string) {
   const s = await loadShiftSummary(actor, shiftId);
   if (!s || !s.shift.closedAt) return 0;
+  const { suggestedTip } = await workMode(actor.businessId);
+  // El inventario va en el cierre de la caja; el cierre de un mesero (DELIRIUM) es solo su plata.
+  // Sin inventario ni anulaciones en el papel del cierre (5 nov 2026, pedido de Rigoberto); siguen en la pantalla.
+  const inv = null as Awaited<ReturnType<typeof closingInventory>> | null;
+  // Y aparte, el papel de ventas por categoría con las observaciones del día.
+  const [byCategory, incidents, form] = waiter
+    ? [null, null, null]
+    : await Promise.all([
+        shiftSalesByCategory(actor, shiftId),
+        shiftIncidents(actor, s.shift.openedAt, s.shift.closedAt),
+        dailyForm(actor, shiftId, s.shift.openedAt, s.shift.closedAt),
+      ]);
   return transaction(async (db) => {
     const place = await placeInfo(db, actor);
     const counted = s.shift.countedCash ?? 0;
     const diff = counted - (s.shift.expectedCash ?? 0);
-    return enqueue(db, actor, 'cashier', 'cierre', `${waiter ? `Cierre de ${waiter}` : 'Cierre de caja'} · ${formatDateTime(s.shift.closedAt!, place.timezone)}`, (w) =>
+    // Dos cajeras al día (30 oct 2026): el cierre de la caja dice de qué turno del día es.
+    const title = waiter ? `Cierre de ${waiter}` : `Cierre de caja · Turno ${s.shift.dayNumber}`;
+    return enqueue(db, actor, 'cashier', 'cierre', `${title} · ${formatDateTime(s.shift.closedAt!, place.timezone)}`, (w) =>
       cierre(w, {
-        title: waiter ? `Cierre de ${waiter}` : undefined,
+        title,
         business: place.business,
         location: place.locations > 1 ? place.location : null,
         openedBy: s.shift.openedBy,
@@ -314,16 +342,138 @@ export async function enqueueClosing(actor: Actor, shiftId: string, waiter?: str
         opening: formatCop(s.shift.openingAmount),
         methods: METHODS.map((m) => ({ label: METHOD_LABEL[m], amount: formatCop(s.byMethod[m].amount), count: s.byMethod[m].count })),
         sales: formatCop(s.sales),
+        collected: formatCop(s.sales + s.tips),
         tips: formatCop(s.tips),
         discounts: formatCop(s.discounts),
         voids: formatCop(s.voids),
         movementsIn: formatCop(s.movementsIn),
         movementsOut: formatCop(s.movementsOut),
         expected: formatCop(s.shift.expectedCash ?? 0),
+        salesCash: formatCop(s.salesCash),
+        tipToDeliver: s.tipToDeliver ? formatCop(s.tipToDeliver) : null,
         counted: formatCop(counted),
+        usd: s.shift.expectedUsd !== null || s.shift.countedUsd !== null ? { expected: `US$ ${s.shift.expectedUsd ?? 0}`, counted: `US$ ${s.shift.countedUsd ?? 0}` } : null,
+        cashCount: cashCountLines(s.shift.cashCount).map((x) => ({
+          label: `${x.kind === 'bill' ? 'Billetes' : 'Monedas'} de ${formatCop(x.value)}`,
+          quantity: x.quantity,
+          total: formatCop(x.total),
+        })),
         result: diff === 0 ? 'CUADRA' : diff > 0 ? `SOBRAN ${formatCop(diff)}` : `FALTAN ${formatCop(-diff)}`,
+        correction: s.shift.correctedAt ? `por ${s.shift.correctedBy} el ${formatDateTime(s.shift.correctedAt, place.timezone)}: ${s.shift.correctionReason}` : null,
         tables: s.tablesClosed,
-        notes: s.shift.notes,
+        // Las observaciones de la caja van al final de «Ventas por categoría»; el cierre de un mesero las trae aquí.
+        notes: waiter ? s.shift.notes : null,
+        tipOfSales: null,
+        inventory: inv && {
+          remaining: inv.remaining.map((i) => ({ area: AREA_LABEL[i.area], name: i.name, qty: shortQuantity(i.stock, i.unit, i.bottleSize) })),
+          out: inv.out.map((i) => ({ area: AREA_LABEL[i.area], name: i.name })),
+          toBuy: inv.toBuy.map((i) => ({
+            area: AREA_LABEL[i.area],
+            name: i.name,
+            qty: shortQuantity(i.buy, i.unit, i.bottleSize),
+            detail: `hay ${shortQuantity(i.stock, i.unit, i.bottleSize)} · mínimo ${shortQuantity(i.minStock, i.unit, i.bottleSize)}`,
+          })),
+          hasMinimums: inv.hasMinimums,
+        },
+      }),
+    ).then(async (n) => {
+      if (byCategory && incidents && form) {
+        const closedAt = formatDateTime(s.shift.closedAt!, place.timezone);
+        const sh = s.shift;
+        const out = sumAmounts(form.withInvoice) + sumAmounts(form.withoutInvoice);
+        await enqueue(db, actor, 'cashier', 'ventas', `Formulario diario · ${closedAt}`, (w) =>
+          ventasCategoria(w, {
+            business: place.business,
+            location: place.locations > 1 ? place.location : null,
+            date: closedAt,
+            employee: sh.closedBy ?? '',
+            categories: byCategory.map((c) => ({ ...c, total: formatCop(c.total), products: c.products.map((p) => ({ ...p, total: formatCop(p.total) })) })),
+            total: formatCop(byCategory.reduce((sum, c) => sum + c.total, 0)),
+            withInvoice: form.withInvoice.map((x) => ({ ...x, amount: formatCop(x.amount) })),
+            withInvoiceTotal: formatCop(sumAmounts(form.withInvoice)),
+            withoutInvoice: form.withoutInvoice.map((x) => ({ ...x, amount: formatCop(x.amount) })),
+            withoutInvoiceTotal: formatCop(sumAmounts(form.withoutInvoice)),
+            toPay: form.toPay.map((x) => ({ ...x, amount: formatCop(x.amount), dueOn: x.dueOn ?? 'sin fecha' })),
+            toPayTotal: formatCop(sumAmounts(form.toPay)),
+            losses: form.losses.map((x) => ({ ...x, amount: formatCop(x.amount) })),
+            lossesTotal: formatCop(sumAmounts(form.losses)),
+            totals: {
+              sales: formatCop(s.sales),
+              out: formatCop(out),
+              losses: formatCop(sumAmounts(form.losses)),
+              inCash: formatCop(Math.max(0, (sh.countedCash ?? 0) - sh.envelopeKitchen - sh.envelopeBar - sh.safeAmount)),
+              kitchen: formatCop(sh.envelopeKitchen),
+              bar: formatCop(sh.envelopeBar),
+              safe: formatCop(sh.safeAmount),
+            },
+            notes: s.shift.notes,
+            voids: [],
+            discounts: incidents.discounts.map((d) => `Mesa ${d.table} · ${formatCop(d.amount)}: ${d.reason}${d.by ? ` (${d.by})` : ''}`),
+            closedUnpaid: incidents.closedUnpaid.map((c) => `${c.summary}: ${c.reason}${c.by ? ` (${c.by})` : ''}`),
+          }),
+        );
+      }
+      return n;
+    });
+  });
+}
+
+const cuadreResult = (diff: number) => (diff === 0 ? 'CUADRA' : diff > 0 ? `SOBRAN ${formatCop(diff)}` : `FALTAN ${formatCop(-diff)}`);
+
+/** Fecha larga para el papel: «jueves, 30 de octubre de 2026». */
+export const longDate = (date: string) =>
+  new Date(`${date}T12:00:00Z`).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+/** Cuadre del día (dos cajeras al día, 30 oct 2026): los turnos de caja del día `date` sumados, a la impresora de caja. */
+export async function enqueueDayClosing(actor: Actor, date: string) {
+  const shifts = await dayShifts(actor, date);
+  if (!shifts.length) throw new AppError('NOT_FOUND', 'Ese día no hubo caja.');
+  const totals = dayTotals(shifts);
+  const { suggestedTip } = await workMode(actor.businessId);
+  return transaction(async (db) => {
+    const place = await placeInfo(db, actor);
+    return enqueue(db, actor, 'cashier', 'dia', `Cuadre del día · ${date}`, (w) =>
+      cuadreDia(w, {
+        business: place.business,
+        location: place.locations > 1 ? place.location : null,
+        date: longDate(date),
+        turns: shifts.map((s) => {
+          const diff = shiftDifference(s);
+          return {
+            label: `Turno ${s.shift.dayNumber}`,
+            who: s.shift.closedBy && s.shift.closedBy !== s.shift.openedBy ? `${s.shift.openedBy} / ${s.shift.closedBy}` : s.shift.openedBy,
+            hours: `${formatTime(s.shift.openedAt, place.timezone)} a ${
+              !s.shift.closedAt
+                ? 'sigue abierta'
+                : todayIn(place.timezone, s.shift.closedAt) === s.shift.day
+                  ? formatTime(s.shift.closedAt, place.timezone)
+                  : formatDateTime(s.shift.closedAt, place.timezone)
+            }`,
+            opening: formatCop(s.shift.openingAmount),
+            sales: formatCop(s.sales),
+            collected: formatCop(s.sales + s.tips),
+            tips: formatCop(s.tips),
+            expected: formatCop(s.shift.expectedCash ?? s.expectedCash),
+            salesCash: formatCop(s.salesCash),
+            tipToDeliver: s.tipToDeliver ? formatCop(s.tipToDeliver) : null,
+            counted: s.shift.countedCash === null ? '-' : formatCop(s.shift.countedCash),
+            result: diff === null ? 'SIGUE ABIERTA' : cuadreResult(diff),
+          };
+        }),
+        methods: METHODS.map((m) => ({ label: METHOD_LABEL[m], amount: formatCop(totals.byMethod[m].amount), count: totals.byMethod[m].count })),
+        sales: formatCop(totals.sales),
+        collected: formatCop(totals.sales + totals.tips),
+        tipOfSales: null,
+        tips: formatCop(totals.tips),
+        discounts: formatCop(totals.discounts),
+        movementsIn: formatCop(totals.movementsIn),
+        movementsOut: formatCop(totals.movementsOut),
+        envelopeKitchen: formatCop(totals.envelopeKitchen),
+        envelopeBar: formatCop(totals.envelopeBar),
+        safe: formatCop(totals.safeAmount),
+        result: totals.open === totals.turns ? 'SIGUE ABIERTA' : cuadreResult(totals.difference),
+        tables: totals.tablesClosed,
+        open: totals.open,
       }),
     );
   });
