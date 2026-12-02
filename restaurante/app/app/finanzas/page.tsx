@@ -7,7 +7,7 @@ import { DateRangeForm } from '@/components/date-range';
 import { listLocations } from '@/lib/store';
 import { ExpenseForm, ExpenseRow } from '@/components/finance-forms';
 import { SalesByDay } from '@/components/sales-chart';
-import { Alert, PageTitle, card } from '@/components/ui';
+import { Alert, PageTitle, card, quietButton } from '@/components/ui';
 import { getLang } from '@/lib/i18n/server';
 import { makeT, tr } from '@/lib/i18n';
 
@@ -74,6 +74,29 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
       ) : null}
 
       {error ? <Alert>{error}</Alert> : null}
+
+      {/* Descargas para Excel del periodo que se está viendo (2 dic 2026, pedido de Rigoberto). */}
+      {!error ? (
+        <div className="flex flex-wrap items-center gap-1.5 text-[14px]">
+          <span className="text-muted-foreground">{t('Descargar para Excel:')}</span>
+          {(
+            [
+              ['ventas', 'Ventas'],
+              ['productos', 'Ventas por producto'],
+              ['cajas', 'Cajas'],
+              ['gastos', 'Gastos'],
+            ] as const
+          ).map(([tipo, label]) => (
+            <a
+              key={tipo}
+              href={`/app/finanzas/csv?${new URLSearchParams({ tipo, desde: range.from, hasta: range.to, ...(isOwner && sede ? { sede } : {}) })}`}
+              className={quietButton}
+            >
+              {t(label)}
+            </a>
+          ))}
+        </div>
+      ) : null}
 
       {st ? (
         <>

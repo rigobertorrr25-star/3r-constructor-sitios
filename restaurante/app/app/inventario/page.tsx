@@ -8,7 +8,7 @@ import { InventoryActions, ItemForm } from '@/components/inventory-forms';
 import { BulkStock, InventoryFromMenu } from '@/components/inventory-bulk';
 import { menuForInventory } from '@/lib/inventory-bulk';
 import { RecipeImport } from '@/components/recipe-import';
-import { Empty, PageTitle, card } from '@/components/ui';
+import { Empty, PageTitle, card, quietButton } from '@/components/ui';
 import { makeT, tr } from '@/lib/i18n';
 import { getLang } from '@/lib/i18n/server';
 
@@ -45,7 +45,11 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
       <PageTitle
         title={t('Inventario')}
         text={t('Sede {location}. Cada venta descuenta sola lo que diga la receta del producto. Nada se borra: los errores se corrigen con un conteo.', { location: staff.locationName })}
-      />
+      >
+        <a href="/app/inventario/csv" className={quietButton}>
+          {t('Descargar inventario (Excel)')}
+        </a>
+      </PageTitle>
       <div className="flex flex-wrap items-center gap-1.5">
         {tabs.map(([param, a, label]) => (
           <Link
