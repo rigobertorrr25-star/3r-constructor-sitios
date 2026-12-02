@@ -203,26 +203,8 @@ ALTER TABLE businesses ADD COLUMN IF NOT EXISTS no_base BOOLEAN NOT NULL DEFAULT
 -- La propina va incluida en lo que paga el cliente (9 nov 2026, Azul Caribe: «en 370.400 ya están las propinas, no lo sumes»):
 -- el cobro no suma la propina; la venta es lo cobrado menos la propina. Cada pago guarda cómo se cobró.
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS tips_included BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE payments ADD COLUMN IF NOT EXISTS tip_included BOOLEAN NOT NULL DEFAULT FALSE;
 -- Cobro en dólares (8 nov 2026, pedido de Rigoberto: «agrega la opción de montar dólares, al cambio a 3000»).
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS usd_rate INT NOT NULL DEFAULT 3000;
--- Un pago en efectivo que el cliente hizo con dólares: cuántos dólares entregó y a qué cambio. Las vueltas salen en pesos.
-ALTER TABLE payments ADD COLUMN IF NOT EXISTS usd_received INT;
-ALTER TABLE payments ADD COLUMN IF NOT EXISTS usd_rate INT;
--- Dólares al cerrar la caja (8 nov 2026): los que debían estar (los recibidos en el turno) y los que se contaron.
-ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS expected_usd INT;
-ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS counted_usd INT;
--- Contar la caja con la propina adentro (9 nov 2026, pedido de Azul Caribe por Rigoberto: «la propina debe descontarse del
--- total de la venta para que al momento del arqueo todo cuadre»). Las cajas viejas quedan con la cuenta de antes (propina ya
--- entregada); la caja abierta y las nuevas cuentan todo junto y después se descuenta la propina.
-ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS tips_in_drawer BOOLEAN NOT NULL DEFAULT FALSE;
-UPDATE cash_shifts SET tips_in_drawer = TRUE WHERE closed_at IS NULL AND staff_id IS NULL AND NOT tips_in_drawer;
--- Corrección de un cierre ya hecho (4 nov 2026): quién, cuándo y por qué. Lo que decía antes queda en la auditoría.
-ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS corrected_by UUID REFERENCES staff(id);
--- Una entrada o salida de efectivo eliminada al corregir un cierre (6 nov 2026): no cuenta, pero no se borra.
-ALTER TABLE cash_movements ADD COLUMN IF NOT EXISTS voided_at TIMESTAMPTZ;
-ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS corrected_at TIMESTAMPTZ;
-ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS correction_reason VARCHAR(300);
 
 -- Turno de caja de una sede: se abre con una base en efectivo y se cierra contando la plata.
 CREATE TABLE IF NOT EXISTS cash_shifts (
@@ -300,6 +282,25 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 CREATE INDEX IF NOT EXISTS idx_payments_session ON payments (session_id);
 CREATE INDEX IF NOT EXISTS idx_payments_shift ON payments (shift_id);
+-- (Movido aquí el 2 dic 2026: en una base nueva estas tablas todavía no existían más arriba.)
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS tip_included BOOLEAN NOT NULL DEFAULT FALSE;
+-- Un pago en efectivo que el cliente hizo con dólares: cuántos dólares entregó y a qué cambio. Las vueltas salen en pesos.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS usd_received INT;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS usd_rate INT;
+-- Dólares al cerrar la caja (8 nov 2026): los que debían estar (los recibidos en el turno) y los que se contaron.
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS expected_usd INT;
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS counted_usd INT;
+-- Contar la caja con la propina adentro (9 nov 2026, pedido de Azul Caribe por Rigoberto: «la propina debe descontarse del
+-- total de la venta para que al momento del arqueo todo cuadre»). Las cajas viejas quedan con la cuenta de antes (propina ya
+-- entregada); la caja abierta y las nuevas cuentan todo junto y después se descuenta la propina.
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS tips_in_drawer BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE cash_shifts SET tips_in_drawer = TRUE WHERE closed_at IS NULL AND staff_id IS NULL AND NOT tips_in_drawer;
+-- Corrección de un cierre ya hecho (4 nov 2026): quién, cuándo y por qué. Lo que decía antes queda en la auditoría.
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS corrected_by UUID REFERENCES staff(id);
+-- Una entrada o salida de efectivo eliminada al corregir un cierre (6 nov 2026): no cuenta, pero no se borra.
+ALTER TABLE cash_movements ADD COLUMN IF NOT EXISTS voided_at TIMESTAMPTZ;
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS corrected_at TIMESTAMPTZ;
+ALTER TABLE cash_shifts ADD COLUMN IF NOT EXISTS correction_reason VARCHAR(300);
 
 -- ───────── módulos 05 y 06: inventario, recetas y botellas ─────────
 
