@@ -753,6 +753,16 @@ CREATE INDEX IF NOT EXISTS idx_combo_items_product ON combo_items (product_id);
 -- La receta se descuenta por quantity × units_per.
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS combo_id UUID REFERENCES menu_products(id);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS units_per INT NOT NULL DEFAULT 1 CHECK (units_per >= 1);
+
+-- ───────── lotes y vencimiento (2 dic 2026, pedido de Rigoberto) ─────────
+
+-- Una compra puede traer su lote y su fecha de vencimiento. Lo que queda de cada lote se calcula con la existencia:
+-- se gasta primero lo que entró primero, así ventas, mermas y conteos lo ajustan sin tocar el lote.
+ALTER TABLE inventory_movements ADD COLUMN IF NOT EXISTS lot_code VARCHAR(40);
+ALTER TABLE inventory_movements ADD COLUMN IF NOT EXISTS expires_on DATE;
+CREATE INDEX IF NOT EXISTS idx_inv_moves_expiry ON inventory_movements (location_id, expires_on) WHERE expires_on IS NOT NULL;
+-- Una merma «Vencido» que dio de baja un lote: cuál (la compra). Lo dado de baja ya no cuenta como parte de ese lote.
+ALTER TABLE inventory_movements ADD COLUMN IF NOT EXISTS lot_of UUID;
 `;
 
 // En desarrollo, Next recarga los módulos: el pool se guarda en globalThis para no abrir conexiones de más.

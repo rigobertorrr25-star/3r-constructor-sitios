@@ -33,6 +33,7 @@ import { addExpense, payExpense, voidExpense, type PurchaseLine } from '@/lib/fi
 import { addLoss, voidLoss } from '@/lib/losses';
 import { addCreditPayment, saveCustomer, voidCreditPayment } from '@/lib/customers';
 import { saveCombo } from '@/lib/combos';
+import { discardLot } from '@/lib/lots';
 import { itemsForPurchase, listItems, registerCount, registerPurchase, registerWaste, saveItem, saveRecipe } from '@/lib/inventory';
 import { addMovement, applyDiscount, closeShift, closeZeroBalance, correctClosing, moveCashPayment, openShift, pay, reversePayment, voidDiscount, correctMovement, changePaymentMethod, changeDayToCash, correctOpening } from '@/lib/cash';
 import { getMenu, saveCategory, setCategoryStations, saveProduct, sendOrder, setProductAvailable, voidItem, type CartLine, moveItem } from '@/lib/orders';
@@ -969,7 +970,15 @@ export async function inventoryMoveAction(_prev: FormState, formData: FormData):
   const state = await run(
     formData,
     async () => {
-      if (kind === 'purchase') await registerPurchase(staff, { itemId, quantity: text(formData, 'quantity'), total: text(formData, 'total').replace(/[.$\s]/g, ''), reason: text(formData, 'reason') });
+      if (kind === 'purchase')
+        await registerPurchase(staff, {
+          itemId,
+          quantity: text(formData, 'quantity'),
+          total: text(formData, 'total').replace(/[.$\s]/g, ''),
+          reason: text(formData, 'reason'),
+          lotCode: text(formData, 'lotCode') || null,
+          expiresOn: text(formData, 'expiresOn') || null,
+        });
       else if (kind === 'waste') await registerWaste(staff, { itemId, quantity: text(formData, 'quantity'), reason: text(formData, 'reason') });
       else if (kind === 'count') {
         const r = await registerCount(staff, { itemId, counted: text(formData, 'counted'), inBottles: formData.get('inBottles') === 'on', reason: text(formData, 'reason') });
@@ -991,6 +1000,18 @@ export async function saveRecipeAction(productId: string, lines: { itemId: strin
   }
   revalidatePath('/app/carta');
   revalidatePath(`/app/carta/receta/${productId}`);
+  return null;
+}
+
+/** Inventario → «Dar de baja» lo que queda de un lote vencido (2 dic 2026). */
+export async function discardLotAction(lotId: string): Promise<string | null> {
+  const staff = await requireStaff();
+  try {
+    await discardLot(staff, lotId);
+  } catch (error) {
+    return await messageOf(error);
+  }
+  revalidatePath('/app/inventario');
   return null;
 }
 

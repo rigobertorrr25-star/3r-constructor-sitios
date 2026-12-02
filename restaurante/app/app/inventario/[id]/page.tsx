@@ -7,6 +7,8 @@ import { formatCop, formatDateTime } from '@/lib/format';
 import { formatQuantity } from '@/lib/units';
 import { ItemForm } from '@/components/inventory-forms';
 import { PageTitle, card } from '@/components/ui';
+import { LotList } from '@/components/lot-list';
+import { listLots } from '@/lib/lots';
 import { makeT, tr } from '@/lib/i18n';
 import { getLang } from '@/lib/i18n/server';
 
@@ -20,7 +22,7 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
   const qty = (...args: Parameters<typeof formatQuantity>) => tr(lang, formatQuantity(...args));
   const item = await getItem(staff, id);
   if (!item) notFound();
-  const moves = await listMovements(staff, { itemId: id, limit: 200 });
+  const [moves, lots] = await Promise.all([listMovements(staff, { itemId: id, limit: 200 }), listLots(staff, id)]);
   return (
     <div className="space-y-6">
       <Link href="/app/inventario" className="text-[14px] text-muted-foreground hover:text-foreground">
@@ -33,6 +35,12 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
           <div className="mt-4">
             <ItemForm item={{ ...item }} />
           </div>
+        </section>
+      ) : null}
+      {lots.length ? (
+        <section className={card}>
+          <h2 className="font-display text-[18px] font-bold">{t('Lotes')}</h2>
+          <LotList lots={lots} t={t} lang={lang} canDiscard={can(staff.role, 'inventory.waste')} showItem={false} />
         </section>
       ) : null}
       <section className="space-y-3">

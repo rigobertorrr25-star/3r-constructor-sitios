@@ -9,6 +9,8 @@ import { BulkStock, InventoryFromMenu } from '@/components/inventory-bulk';
 import { menuForInventory } from '@/lib/inventory-bulk';
 import { RecipeImport } from '@/components/recipe-import';
 import { Empty, PageTitle, card, quietButton } from '@/components/ui';
+import { LotList } from '@/components/lot-list';
+import { EXPIRY_WARNING_DAYS, expiringLots } from '@/lib/lots';
 import { makeT, tr } from '@/lib/i18n';
 import { getLang } from '@/lib/i18n/server';
 
@@ -27,7 +29,12 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
   const lang = await getLang();
   const t = makeT(lang);
   const qty = (...args: Parameters<typeof formatQuantity>) => tr(lang, formatQuantity(...args));
-  const [allItems, moves, menu] = await Promise.all([listItems(staff), listMovements(staff, { limit: 40 }), load ? menuForInventory(staff) : Promise.resolve([])]);
+  const [allItems, moves, menu, expiring] = await Promise.all([
+    listItems(staff),
+    listMovements(staff, { limit: 40 }),
+    load ? menuForInventory(staff) : Promise.resolve([]),
+    expiringLots(staff),
+  ]);
   const items = area === 'all' ? allItems : allItems.filter((i) => i.area === area);
   const count = (a: Area) => allItems.filter((i) => i.isActive && i.area === a).length;
   const tabs: [string, Area | 'all', string][] = station
@@ -77,6 +84,22 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
             <p className="mt-1 font-display text-[22px] font-bold">{active.length}</p>
           </div>
         </div>
+      ) : null}
+
+      {/* Lo que se vence pronto (2 dic 2026, pedido de Rigoberto): lotes de compras con fecha de vencimiento. */}
+      {expiring.filter((l) => area === 'all' || items.some((i) => i.id === l.itemId)).length ? (
+        <section className={`${card} border-warning/50`}>
+          <h2 className="font-display text-[18px] font-bold">{t('Se vence pronto')}</h2>
+          <p className="text-[13.5px] text-muted-foreground">{t('Lo vencido y lo que se vence en los próximos {n} días. Úsalo primero o dalo de baja.', { n: EXPIRY_WARNING_DAYS })}</p>
+          <div className="mt-2">
+            <LotList
+              lots={expiring.filter((l) => area === 'all' || items.some((i) => i.id === l.itemId))}
+              t={t}
+              lang={lang}
+              canDiscard={can(staff.role, 'inventory.waste')}
+            />
+          </div>
+        </section>
       ) : null}
 
       {load ? (

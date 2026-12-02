@@ -59,6 +59,11 @@ export function InventoryActions({ items, manage }: { items: Option[]; manage: b
                 <Field label={item ? t('Cantidad que entra ({unit})', { unit: u }) : t('Cantidad que entra')} name="quantity" inputMode="decimal" required defaultValue={state?.values?.quantity} hint={item?.bottleSize ? t('Una botella = {ml} ml', { ml: item.bottleSize }) : undefined} />
                 <Field label={t('Valor pagado por todo')} name="total" inputMode="numeric" required defaultValue={state?.values?.total} />
                 <Field label={t('Proveedor o nota (opcional)')} name="reason" maxLength={200} defaultValue={state?.values?.reason} />
+                {/* Lote y vencimiento (2 dic 2026): opcionales; con fecha, Inventario avisa antes de que se venza. */}
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label={t('Lote (opcional)')} name="lotCode" maxLength={40} defaultValue={state?.values?.lotCode} />
+                  <Field label={t('Vence (opcional)')} name="expiresOn" type="date" defaultValue={state?.values?.expiresOn} />
+                </div>
               </>
             ) : null}
             {kind === 'waste' ? (

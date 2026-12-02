@@ -160,28 +160,76 @@ async function stockOf(db: Db, locationId: string, itemId: string) {
 async function insertMovement(
   db: Db,
   actor: Pick<Actor, 'businessId' | 'locationId'> & { id?: string },
-  m: { itemId: string; kind: string; quantity: number; unitCost: number; reason?: string | null; orderItemId?: string | null; expected?: number; counted?: number },
+  m: {
+    itemId: string;
+    kind: string;
+    quantity: number;
+    unitCost: number;
+    reason?: string | null;
+    orderItemId?: string | null;
+    expected?: number;
+    counted?: number;
+    lotCode?: string | null;
+    expiresOn?: string | null;
+  },
 ) {
   await db.query(
-    `INSERT INTO inventory_movements (business_id, location_id, item_id, kind, quantity, unit_cost, reason, order_item_id, expected, counted, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [actor.businessId, actor.locationId, m.itemId, m.kind, m.quantity, m.unitCost, m.reason ?? null, m.orderItemId ?? null, m.expected ?? null, m.counted ?? null, actor.id ?? null],
+    `INSERT INTO inventory_movements (business_id, location_id, item_id, kind, quantity, unit_cost, reason, order_item_id, expected, counted, created_by, lot_code, expires_on)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [
+      actor.businessId,
+      actor.locationId,
+      m.itemId,
+      m.kind,
+      m.quantity,
+      m.unitCost,
+      m.reason ?? null,
+      m.orderItemId ?? null,
+      m.expected ?? null,
+      m.counted ?? null,
+      actor.id ?? null,
+      m.lotCode ?? null,
+      m.expiresOn ?? null,
+    ],
   );
 }
 
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Lote y vencimiento de una compra (2 dic 2026): los dos son opcionales; la fecha, válida y a máximo 10 años. */
+export function cleanLot(input: { lotCode?: string | null; expiresOn?: string | null }) {
+  const lotCode = input.lotCode?.replace(/\s+/g, ' ').trim() || null;
+  if (lotCode && lotCode.length > 40) throw new AppError('INVALID', 'Lote: máximo 40 caracteres.');
+  const expiresOn = input.expiresOn?.trim() || null;
+  // Una fecha que no existe (30 de febrero) se rechaza: al pasarla a fecha y volverla texto, cambia.
+  if (expiresOn && (!DATE.test(expiresOn) || Number.isNaN(Date.parse(expiresOn)) || new Date(`${expiresOn}T00:00:00Z`).toISOString().slice(0, 10) !== expiresOn))
+    throw new AppError('INVALID', 'Fecha de vencimiento no válida.');
+  if (expiresOn && Date.parse(expiresOn) > Date.now() + 10 * 365 * 86_400_000) throw new AppError('INVALID', 'Fecha de vencimiento no válida.');
+  if (lotCode && !expiresOn) throw new AppError('INVALID', 'Escribe cuándo vence ese lote.');
+  return { lotCode, expiresOn };
+}
+
 /** Compra: entra mercancía. El costo del insumo pasa a ser el promedio ponderado. `total` es lo que se pagó por todo. */
-export async function registerPurchase(actor: Actor, input: { itemId: string; quantity: string | number; total: string | number; reason?: string }) {
+export async function registerPurchase(
+  actor: Actor,
+  input: { itemId: string; quantity: string | number; total: string | number; reason?: string; lotCode?: string | null; expiresOn?: string | null },
+) {
   requirePermission(actor, 'inventory.manage');
   const quantity = parseQuantity(input.quantity);
   const total = parseQuantity(input.total, 'Valor pagado', { allowZero: true });
-  await transaction((db) => purchaseInTx(db, actor, { itemId: input.itemId, quantity, total, reason: input.reason }));
+  const lot = cleanLot(input);
+  await transaction((db) => purchaseInTx(db, actor, { itemId: input.itemId, quantity, total, reason: input.reason, ...lot }));
 }
 
 /**
  * Entrada de una compra dentro de una transacción que ya está abierta: sube la existencia de la sede y recalcula el
  * costo promedio. La usan la compra del inventario y la factura de compra de Facturas (que la registra la cajera).
  */
-export async function purchaseInTx(db: Db, actor: Actor, input: { itemId: string; quantity: number; total: number; reason?: string | null }) {
+export async function purchaseInTx(
+  db: Db,
+  actor: Actor,
+  input: { itemId: string; quantity: number; total: number; reason?: string | null; lotCode?: string | null; expiresOn?: string | null },
+) {
   const { quantity, total } = input;
   const item = await lockItem(db, actor, input.itemId);
   const unitCost = total / quantity;
@@ -191,13 +239,13 @@ export async function purchaseInTx(db: Db, actor: Actor, input: { itemId: string
   );
   const oldCost = Number(item.unitCost);
   const newCost = all > 0 ? (all * oldCost + quantity * unitCost) / (all + quantity) : unitCost;
-  await insertMovement(db, actor, { itemId: item.id, kind: 'purchase', quantity, unitCost, reason: input.reason?.trim() || null });
+  await insertMovement(db, actor, { itemId: item.id, kind: 'purchase', quantity, unitCost, reason: input.reason?.trim() || null, lotCode: input.lotCode, expiresOn: input.expiresOn });
   await db.query(`UPDATE inventory_items SET unit_cost = $2 WHERE id = $1`, [item.id, newCost]);
   await audit(db, actor, {
     action: 'inventory.purchase',
     entity: 'inventory_item',
     entityId: item.id,
-    summary: `Compró ${qty(quantity, item.unit)} de ${item.name} por ${money(total)}`,
+    summary: `Compró ${qty(quantity, item.unit)} de ${item.name} por ${money(total)}${input.expiresOn ? ` (vence ${input.expiresOn}${input.lotCode ? `, lote ${input.lotCode}` : ''})` : ''}`,
     reason: input.reason?.trim() || null,
   });
   return { name: item.name, unit: item.unit };

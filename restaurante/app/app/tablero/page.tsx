@@ -10,6 +10,7 @@ import { customRange, periodRange, shortDate } from '@/lib/periods';
 import { DateRangeForm } from '@/components/date-range';
 import { listLocations } from '@/lib/store';
 import { formatQuantity, type Unit } from '@/lib/units';
+import { expiringLots } from '@/lib/lots';
 import { AutoRefresh } from '@/components/auto-refresh';
 import { PageTitle, card } from '@/components/ui';
 import { getLang } from '@/lib/i18n/server';
@@ -44,7 +45,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const isOwner = staff.role === 'owner';
   const locations = isOwner && staff.locationCount > 1 ? await listLocations(staff.businessId, { activeOnly: true }) : [];
   const sede = isOwner && isValidScope(sp.sede) ? (sp.sede ?? (staff.locationCount > 1 ? 'all' : staff.locationId)) : staff.locationId;
-  const [d, mode] = await Promise.all([getDashboard(staff, { ...range, locationId: sede }, staff.timezone), workMode(staff.businessId)]);
+  const [d, mode, expiring] = await Promise.all([getDashboard(staff, { ...range, locationId: sede }, staff.timezone), workMode(staff.businessId), expiringLots(staff)]);
   const st = d.statement;
   // Solo la propina que se cobró (5 nov 2026, Rigoberto: «solo pongamos lo que se cobró», no el % calculado).
   const tips = st.tips;
@@ -198,6 +199,25 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                   </li>
                 ))}
               </ul>
+            </section>
+          ) : null}
+          {expiring.length ? (
+            // Lotes que se vencen pronto en la sede (2 dic 2026).
+            <section className={`${card} border-warning/40`}>
+              <h2 className="font-display text-[18px] font-bold">{t('Se vence pronto')}</h2>
+              <ul className="mt-3 space-y-1 text-[14px]">
+                {expiring.slice(0, 8).map((l) => (
+                  <li key={l.id} className="flex justify-between gap-3">
+                    <span>{l.itemName}</span>
+                    <span className={l.daysLeft < 0 ? 'text-[#ffb4b5]' : 'text-warning'}>
+                      {l.daysLeft < 0 ? t('vencido') : l.daysLeft === 0 ? t('hoy') : t('en {n} días', { n: l.daysLeft })} · {tr(lang, formatQuantity(l.remaining, l.unit, l.bottleSize))}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <Link href="/app/inventario" className="mt-2 inline-block text-[13.5px] text-primary hover:underline">
+                {t('Ver en Inventario')}
+              </Link>
             </section>
           ) : null}
           {d.lowStock.length ? (
