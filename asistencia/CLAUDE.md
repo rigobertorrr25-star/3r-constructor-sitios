@@ -34,6 +34,23 @@ Reglas generales de trabajo (iguales en todos los proyectos de Rigoberto): ver `
 - Vercel (3 nov 2026): el `ignoreCommand` publica también si no encuentra la publicación anterior (antes, cuando la
   última publicación quedaba a más de ~10 cambios, Vercel marcaba "falló" sin compilar).
 
+- **Modo gimnasio** (2 dic 2026, pedido de Rigoberto tras ver ASTRIM GYM de un competidor; solo referencia de funciones, no
+  copiar textos, nombres ni diseño, y nada enlazado desde 3rpaginas.com): vive **dentro** de este mismo sistema, se enciende por
+  negocio (`businesses.gym_mode`, botón en `/panel/{id}/gimnasio`; solo el administrador). Apagado (lo normal: Azul Caribe) no
+  cambia nada. Rama `claude/asistencia-modo-gimnasio` (sin PR hasta que Rigoberto lo pida). Partes: socios aparte de los empleados
+  (`gym_members`: datos, foto opcional achicada en el navegador y guardada como data URL, objetivo, código de entrada de 4–8 cifras
+  único por negocio, enlace secreto de su página), planes (`gym_plans`: días, precio COP, entradas opcionales = tiquetera),
+  membresías (`gym_memberships`, copian precio/entradas del plan; estado al día / por vencer ≤5 días o ≤2 entradas / vencida /
+  aún no empieza / sin plan en `lib/gym.ts`; renovar antes de vencer encadena fechas), pagos (`gym_payments`: efectivo, Nequi,
+  transferencia, tarjeta; saldo = membresías − pagos), entradas (`gym_checkins`, también los intentos con la membresía vencida;
+  doble toque en 10 min no cuenta otra), rutinas (`gym_routines` con ejercicios en JSON) asignadas por día (`gym_member_routines`).
+  Pantallas: panel `/panel/{id}/gimnasio?vista=resumen|socios|planes|pagos|entradas|rutinas|recepcion` y ficha
+  `/panel/{id}/gimnasio/socio/{id}`; recepción `/recepcion/{secreto de la tablet}` (teclado numérico, verde/naranja/rojo con foto);
+  por celular, el QR de la tablet de siempre muestra «Soy socio del gimnasio» → `/marcar/{slug}/socio`; página del socio
+  `/socio/{token}` (rutina del día, membresía, asistencia). Jefes con `managers.can_gym` (recepción o entrenador) manejan el
+  gimnasio de su negocio; los demás jefes siguen de solo lectura. Recordatorios y bienvenida por enlace de WhatsApp (wa.me).
+  Fase 2 pendiente: plan de alimentación y medidas corporales. Falta el precio de venta del modo gimnasio (lo decide Rigoberto).
+
 ## Este proyecto
 
 - App independiente con su propio `package.json`; no es workspace del monorepo. Detalle en `asistencia/README.md`.

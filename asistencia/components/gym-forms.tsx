@@ -34,6 +34,17 @@ function Select({ label, name, children, defaultValue, required, hint }: { label
   );
 }
 
+/** Sección que se abre y se cierra; arranca abierta o cerrada, y después la maneja la persona (no se cierra sola al guardar). */
+export function Collapsible({ title, initiallyOpen, children }: { title: string; initiallyOpen: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(initiallyOpen);
+  return (
+    <details className="mt-4 rounded-2xl bg-white/45 p-4" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-[14.5px] font-medium text-primary">{title}</summary>
+      <div className="mt-4">{children}</div>
+    </details>
+  );
+}
+
 /** Botón que pregunta antes de enviar (borrar, cambiar enlace…). */
 export function ConfirmButton({
   action,

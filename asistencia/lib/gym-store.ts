@@ -60,7 +60,7 @@ export type GymMemberSummary = {
 
 export type GymMembership = MembershipLike & { priceCop: number; planId: string | null; createdOn: string };
 export type GymPayment = { id: string; membershipId: string | null; amount: number; method: PayMethod; paidOn: string; note: string | null };
-export type GymCheckIn = { id: string; memberId: string; memberName: string; at: string; allowed: boolean; status: string; source: string; avatar?: string };
+export type GymCheckIn = { id: string; memberId: string; memberName: string; at: string; allowed: boolean; status: string; source: string; avatar?: string; hasPhoto?: boolean };
 
 export type GymMember = GymMemberSummary & {
   document: string | null;
@@ -692,8 +692,9 @@ export async function listCheckIns(businessId: string, fromDay: string, toDay: s
     source: string;
     avatar_variant: number;
     avatar_gender: string | null;
+    has_photo: boolean;
   }>(
-    `SELECT c.id, c.member_id, m.name, c.at, c.allowed, c.status, c.source, m.avatar_variant, m.avatar_gender
+    `SELECT c.id, c.member_id, m.name, c.at, c.allowed, c.status, c.source, m.avatar_variant, m.avatar_gender, m.photo IS NOT NULL AS has_photo
        FROM gym_checkins c JOIN gym_members m ON m.id = c.member_id
       WHERE c.business_id = $1 AND c.at >= $2::date::timestamp AT TIME ZONE 'America/Bogota'
         AND c.at < $3::date::timestamp AT TIME ZONE 'America/Bogota'
@@ -709,6 +710,7 @@ export async function listCheckIns(businessId: string, fromDay: string, toDay: s
     status: r.status,
     source: r.source,
     avatar: memberAvatar(r.member_id, r.name, r.avatar_variant, r.avatar_gender),
+    hasPhoto: r.has_photo,
   }));
 }
 

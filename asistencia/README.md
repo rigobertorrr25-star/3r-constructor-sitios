@@ -25,6 +25,16 @@ datos ni direcciones con la tienda; solo el estilo visual (colores, tipografías
 - **Español e inglés:** botón ES | EN en todas las pantallas (panel, reporte, Excel, ingreso, tablet y celular). Se guarda
   en el navegador de cada persona; si nunca lo tocó, se usa el idioma de su navegador. Textos en `lib/i18n.ts`. El Excel en
   inglés usa coma y punto decimal (Excel de EE. UU.); en español, punto y coma y coma decimal.
+- **Modo gimnasio** (opcional, por negocio): en `/panel/{id}/gimnasio` el administrador lo enciende. Agrega socios (clientes)
+  aparte de los empleados, con foto opcional, objetivo y un **código de entrada**; planes (mensual, trimestral, tiquetera por
+  entradas) y membresías con vencimiento; pagos (efectivo, Nequi, transferencia, tarjeta) con estado de cuenta; aviso de los que
+  están por vencer (con recordatorio por WhatsApp); rutinas (ejercicios, series, repeticiones, descanso) asignadas por día.
+  - **Recepción** (`/recepcion/{secreto}`, el mismo secreto de la tablet): el socio escribe su código; la pantalla muestra su foto
+    y si está al día (verde), por vencer (naranja) o vencida (rojo), y lo que debe. Todo queda en el historial de entradas.
+  - **Con el celular**: el QR de la tablet muestra «Soy socio del gimnasio»; escribe su código y entra igual.
+  - **Página del socio** (`/socio/{enlace}`, se le envía por WhatsApp): su rutina del día, su membresía y su asistencia.
+  - Un jefe con «También maneja el gimnasio» (recepción o entrenador) maneja socios, pagos y rutinas de su negocio.
+  - Apagado, no cambia nada de la asistencia de empleados. Apagarlo no borra datos.
 - Todo en hora de Colombia. Las tablas se crean solas la primera vez que la app usa la base.
 
 ## Publicarla (una sola vez)

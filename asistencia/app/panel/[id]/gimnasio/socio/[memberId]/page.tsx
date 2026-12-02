@@ -3,7 +3,7 @@ import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { deleteMemberAction, deleteMembershipAction, deletePaymentAction, rotatePortalAction } from '@/app/gym-actions';
-import { ConfirmButton, CopyButton, MemberForm, MembershipForm, PaymentForm, ScheduleForm } from '@/components/gym-forms';
+import { Collapsible, ConfirmButton, CopyButton, MemberForm, MembershipForm, PaymentForm, ScheduleForm } from '@/components/gym-forms';
 import { MemberPhoto, StatusBadge, balanceLine, goalKey, methodKey, stateLine } from '@/components/gym-ui';
 import { Alert, card, quietButton } from '@/components/ui';
 import { canManageGym, requireViewer } from '@/lib/auth';
@@ -101,9 +101,8 @@ export default async function GymMemberPage({
               ))}
             </ul>
           )}
-          <details className="mt-4 rounded-2xl bg-white/45 p-4" open={member.memberships.length === 0 || member.state.status !== 'ok'}>
-            <summary className="cursor-pointer text-[14.5px] font-medium text-primary">{member.memberships.length ? t(lang, 'gymRenew') : t(lang, 'gymAddMembership')}</summary>
-            <div className="mt-4">
+          <Collapsible title={member.memberships.length ? t(lang, 'gymRenew') : t(lang, 'gymAddMembership')} initiallyOpen={member.memberships.length === 0 || member.state.status !== 'ok'}>
+            <div>
               <MembershipForm businessId={business.id} memberId={member.id} plans={plans} suggestedStart={renewalStart(member.memberships, today)} lang={lang} />
               {plans.length === 0 ? (
                 <Link href={`${base}?vista=planes`} className={`${quietButton} mt-3`}>
@@ -111,7 +110,7 @@ export default async function GymMemberPage({
                 </Link>
               ) : null}
             </div>
-          </details>
+          </Collapsible>
         </section>
 
         {/* Pagos y estado de cuenta */}
@@ -146,9 +145,8 @@ export default async function GymMemberPage({
           <p className={`mt-3 rounded-2xl px-4 py-2.5 text-[14.5px] font-semibold ${member.balance > 0 ? 'bg-destructive/10 text-destructive' : 'bg-success/10 text-success'}`}>
             {balanceLine(member.balance, lang)}
           </p>
-          <details className="mt-4 rounded-2xl bg-white/45 p-4" open={member.balance > 0}>
-            <summary className="cursor-pointer text-[14.5px] font-medium text-primary">{t(lang, 'gymAddPayment')}</summary>
-            <div className="mt-4">
+          <Collapsible title={t(lang, 'gymAddPayment')} initiallyOpen={member.balance > 0}>
+            <div>
               <PaymentForm
                 businessId={business.id}
                 memberId={member.id}
@@ -158,7 +156,7 @@ export default async function GymMemberPage({
                 lang={lang}
               />
             </div>
-          </details>
+          </Collapsible>
         </section>
 
         {/* Rutina de la semana */}

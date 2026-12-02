@@ -279,7 +279,7 @@ export default async function GymPage({
               <ul className="mt-3 space-y-2">
                 {todayCheckIns.slice(0, 12).map((c) => (
                   <li key={c.id} className="flex items-center gap-3">
-                    <MemberPhoto src={c.avatar ?? ''} size="size-8" />
+                    <MemberPhoto src={c.hasPhoto ? `${base}/foto/${c.memberId}` : (c.avatar ?? '')} size="size-8" />
                     <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{c.memberName}</span>
                     <span className={`text-[13px] tabular-nums ${c.allowed ? 'text-muted-foreground' : 'text-destructive'}`}>
                       {c.allowed ? formatClock(new Date(c.at), lang) : t(lang, 'gymDenied')}
@@ -547,7 +547,7 @@ export default async function GymPage({
             {list.map((c) => (
               <li key={c.id} className="flex flex-wrap items-center gap-3 py-2.5">
                 <span className="w-20 shrink-0 text-[14px] tabular-nums text-muted-foreground">{formatClock(new Date(c.at), lang)}</span>
-                <MemberPhoto src={c.avatar ?? ''} size="size-8" />
+                <MemberPhoto src={c.hasPhoto ? `${base}/foto/${c.memberId}` : (c.avatar ?? '')} size="size-8" />
                 <Link href={`${base}/socio/${c.memberId}`} className="min-w-0 flex-1 truncate text-[14.5px] text-foreground hover:underline">
                   {c.memberName}
                 </Link>
