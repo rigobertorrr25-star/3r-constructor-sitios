@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireStaff } from '@/lib/auth';
-import { METHOD_LABEL, METHODS, shiftSummary, workMode } from '@/lib/cash';
+import { METHOD_LABEL, shownMethods, shiftSummary, workMode } from '@/lib/cash';
 import { closingInventory, dailyForm, shiftIncidents, shiftSalesByCategory, shortQuantity, sumAmounts, tipOfSales, type StockLine } from '@/lib/closing-report';
 import { AREA_LABEL } from '@/lib/inventory';
 import { cashCountLines } from '@/lib/cash-count';
@@ -57,7 +57,7 @@ export default async function ShiftPage({ params }: { params: Promise<{ id: stri
     [t('Abrió'), `${s.shift.openedBy} · ${formatDateTime(s.shift.openedAt, staff.timezone, lang)}`],
     [t('Cerró'), s.shift.closedAt ? `${s.shift.closedBy} · ${formatDateTime(s.shift.closedAt, staff.timezone, lang)}` : t('Sigue abierta')],
     ...(s.shift.openingAmount ? [[t('Base'), formatCop(s.shift.openingAmount)] as [string, string]] : []),
-    ...METHODS.map((m): [string, string] => [
+    ...shownMethods(s.byMethod).map((m): [string, string] => [
       t(METHOD_LABEL[m]),
       `${t('{amount} ({n} pagos)', { amount: formatCop(s.byMethod[m].amount), n: s.byMethod[m].count })}${s.byMethod[m].tip ? t(' + propina {amount}', { amount: formatCop(s.byMethod[m].tip) }) : ''}`,
     ]),

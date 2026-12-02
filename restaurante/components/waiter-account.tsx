@@ -1,18 +1,18 @@
 // La cuenta de un mesero y sus cierres (componentes del servidor: reciben el traductor ya armado).
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { METHOD_LABEL, METHODS } from '@/lib/cash';
+import { METHOD_LABEL, shownMethods } from '@/lib/cash';
 import { formatCop, formatDateTime, formatTime } from '@/lib/format';
 import type { Lang, T } from '@/lib/i18n';
 import type { WaiterAccount, WaiterClosing, WaiterTable } from '@/lib/waiters';
 import { card } from './ui';
 
-const METHOD_TONE = { cash: 'text-[#9df0c6]', card: 'text-[#b9c4ff]', transfer: 'text-[#ffc6ec]' } as const;
+const METHOD_TONE = { cash: 'text-[#9df0c6]', card: 'text-[#b9c4ff]', transfer: 'text-[#ffc6ec]', nequi: 'text-[#e7b8ff]', breb: 'text-[#ffd9a8]' } as const;
 
 function MethodTiles({ byMethod, t }: { byMethod: WaiterAccount['byMethod']; t: T }) {
   return (
     <div className="grid grid-cols-3 gap-2">
-      {METHODS.map((m) => (
+      {shownMethods(byMethod).map((m) => (
         <div key={m} className="min-w-0 rounded-2xl border border-white/[0.08] bg-white/[0.02] px-3 py-2.5">
           <p className="truncate text-[12.5px] text-muted-foreground">{t(METHOD_LABEL[m])}</p>
           <p className={`font-display text-[17px] font-bold tabular-nums ${METHOD_TONE[m]}`}>{formatCop(byMethod[m].amount)}</p>

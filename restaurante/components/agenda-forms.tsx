@@ -109,7 +109,7 @@ export function AppointmentActions({ id, status, price, manage, mine, canCharge 
 
 function PayForm({ id, price, onDone }: { id: string; price: number; onDone: () => void }) {
   const t = useT();
-  const [method, setMethod] = useState<'cash' | 'card' | 'transfer'>('cash');
+  const [method, setMethod] = useState<'cash' | 'card' | 'transfer' | 'nequi' | 'breb'>('cash');
   const [tip, setTip] = useState('');
   const [received, setReceived] = useState('');
   const [key, setKey] = useState('');
@@ -121,9 +121,9 @@ function PayForm({ id, price, onDone }: { id: string; price: number; onDone: () 
   return (
     <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3">
       <div className="grid grid-cols-3 gap-1.5">
-        {(['cash', 'card', 'transfer'] as const).map((m) => (
+        {(['cash', 'card', 'transfer', 'nequi', 'breb'] as const).map((m) => (
           <button key={m} type="button" onClick={() => setMethod(m)} className={`rounded-xl px-2 py-2 text-[13px] ${method === m ? 'bg-primary text-primary-foreground' : 'border border-white/[0.1]'}`}>
-            {m === 'cash' ? t('Efectivo') : m === 'card' ? t('Datáfono') : t('Transferencia')}
+            {m === 'cash' ? t('Efectivo') : m === 'card' ? t('Datáfono') : m === 'nequi' ? 'Nequi' : m === 'breb' ? 'Bre-B' : t('Transferencia')}
           </button>
         ))}
       </div>

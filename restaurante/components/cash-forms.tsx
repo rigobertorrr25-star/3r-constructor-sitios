@@ -161,7 +161,7 @@ function ShortageHelper({ payments, timeZone }: { payments: CashPaymentRow[]; ti
         </button>
       </details>
       <details className="rounded-xl border border-white/[0.08] p-3">
-        <summary className="cursor-pointer text-[14.5px] font-semibold">{t('Se cobró por transferencia o datáfono pero se marcó en efectivo')}</summary>
+        <summary className="cursor-pointer text-[14.5px] font-semibold">{t('Se cobró por transferencia, Nequi, Bre-B o datáfono pero se marcó en efectivo')}</summary>
         {payments.length === 0 ? (
           <p className="mt-2 text-[13.5px] text-muted-foreground">{t('No hay cobros en efectivo en esta caja.')}</p>
         ) : (
@@ -185,6 +185,8 @@ function ShortageHelper({ payments, timeZone }: { payments: CashPaymentRow[]; ti
                       <Select id={`move-method-${p.id}`} label={t('Fue por')} value={m.method} onChange={(e) => set({ method: e.target.value })}>
                         <option value="transfer">{t('Transferencia')}</option>
                         <option value="card">{t('Datáfono')}</option>
+                        <option value="nequi">Nequi</option>
+                        <option value="breb">Bre-B</option>
                       </Select>
                       <Field
                         id={`move-amount-${p.id}`}
@@ -467,7 +469,7 @@ export function DayToCashButton({ date }: { date: string }) {
       {() => (
         <>
           <input type="hidden" name="date" value={date} />
-          <span className="text-[13.5px]">{t('¿Pasar a efectivo todos los cobros por datáfono y transferencia de este día?')}</span>
+          <span className="text-[13.5px]">{t('¿Pasar a efectivo todos los cobros por datáfono, transferencia, Nequi y Bre-B de este día?')}</span>
           <SubmitButton pendingText={t('Pasando…')}>{t('Sí, pasar a efectivo')}</SubmitButton>
           <button type="button" className={quietButton} onClick={() => setOpen(false)}>
             {t('Cancelar')}

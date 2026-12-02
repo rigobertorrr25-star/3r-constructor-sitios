@@ -3,7 +3,7 @@
 // categoría y producto, cada mesa cobrada, salidas, facturas por pagar, pérdidas, anulaciones y descuentos, inventario y
 // firmas. Sale en español, como todo lo impreso. Se arma en el servidor con pdf-lib (sin navegador, sirve en Vercel).
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-import { METHOD_LABEL, METHODS, dayShifts, workMode, type ShiftSummary } from './cash';
+import { METHOD_LABEL, shownMethods, dayShifts, workMode, type ShiftSummary } from './cash';
 import { cashCountLines } from './cash-count';
 import { dayTotals, shiftDifference } from './cash-day';
 import {
@@ -293,7 +293,7 @@ export async function dayReportPdf(r: DayReport): Promise<Uint8Array> {
   w.row('Total cobrado (con propina)', formatCop(totals.sales + totals.tips));
   w.row('- Propina', formatCop(totals.tips));
   w.row('= Venta', formatCop(totals.sales), { bold: true });
-  for (const m of METHODS) {
+  for (const m of shownMethods(totals.byMethod)) {
     const b = totals.byMethod[m];
     w.row(`${METHOD_LABEL[m]} (${b.count} ${b.count === 1 ? 'pago' : 'pagos'})`, `${formatCop(b.amount)}${b.tip ? ` + propina ${formatCop(b.tip)}` : ''}`, { indent: 10 });
   }
@@ -317,7 +317,7 @@ export async function dayReportPdf(r: DayReport): Promise<Uint8Array> {
     const closedDay = sh.closedAt ? new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(sh.closedAt) : null;
     const until = !sh.closedAt ? 'sigue abierta' : closedDay === sh.day ? formatTime(sh.closedAt, tz) : formatDateTime(sh.closedAt, tz);
     w.sub(`Turno ${sh.dayNumber} · ${sh.openedBy}${sh.closedBy && sh.closedBy !== sh.openedBy ? ` / cerró ${sh.closedBy}` : ''} · ${formatTime(sh.openedAt, tz)} a ${until}`);
-    for (const m of METHODS) w.row(`${METHOD_LABEL[m]} (${s.byMethod[m].count})`, `${formatCop(s.byMethod[m].amount)}${s.byMethod[m].tip ? ` + propina ${formatCop(s.byMethod[m].tip)}` : ''}`, { indent: 10 });
+    for (const m of shownMethods(s.byMethod)) w.row(`${METHOD_LABEL[m]} (${s.byMethod[m].count})`, `${formatCop(s.byMethod[m].amount)}${s.byMethod[m].tip ? ` + propina ${formatCop(s.byMethod[m].tip)}` : ''}`, { indent: 10 });
     w.row('Total cobrado (con propina)', formatCop(s.sales + s.tips), { indent: 10 });
     w.row('- Propina', formatCop(s.tips), { indent: 10 });
     w.row('= Venta', formatCop(s.sales), { indent: 10, bold: true });

@@ -31,7 +31,7 @@ export default async function WaitersPage() {
           <p className="font-display text-[30px] font-bold tabular-nums">{formatCop(total)}</p>
         </div>
         <div className="flex flex-wrap gap-x-6 gap-y-1 text-[14.5px]">
-          {METHODS.map((m) => (
+          {METHODS.filter((m) => m === 'cash' || m === 'card' || m === 'transfer' || byMethod[m] > 0).map((m) => (
             <span key={m}>
               {t(METHOD_LABEL[m])} <strong className="tabular-nums">{formatCop(byMethod[m])}</strong>
             </span>

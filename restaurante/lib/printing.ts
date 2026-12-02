@@ -3,7 +3,7 @@
 // local los pide con el código de la sede y los manda a cada impresora. Si la impresora falla, se reintenta y queda a la
 // vista en la pantalla de Impresoras para reimprimir.
 import { createHash, randomBytes } from 'node:crypto';
-import { dayShifts, getBill, METHOD_LABEL, METHODS, loadShiftSummary, suggestedTipFor, workMode } from './cash';
+import { dayShifts, getBill, METHOD_LABEL, shownMethods, loadShiftSummary, suggestedTipFor, workMode } from './cash';
 import { dayTotals, shiftDifference } from './cash-day';
 import { closingInventory, dailyForm, shiftIncidents, shiftSalesByCategory, shortQuantity, sumAmounts, tipOfSales } from './closing-report';
 import { AREA_LABEL } from './inventory';
@@ -340,7 +340,7 @@ export async function enqueueClosing(actor: Actor, shiftId: string, waiter?: str
         closedBy: s.shift.closedBy ?? '',
         closedAt: formatDateTime(s.shift.closedAt!, place.timezone),
         opening: formatCop(s.shift.openingAmount),
-        methods: METHODS.map((m) => ({ label: METHOD_LABEL[m], amount: formatCop(s.byMethod[m].amount), count: s.byMethod[m].count })),
+        methods: shownMethods(s.byMethod).map((m) => ({ label: METHOD_LABEL[m], amount: formatCop(s.byMethod[m].amount), count: s.byMethod[m].count })),
         sales: formatCop(s.sales),
         collected: formatCop(s.sales + s.tips),
         tips: formatCop(s.tips),
@@ -460,7 +460,7 @@ export async function enqueueDayClosing(actor: Actor, date: string) {
             result: diff === null ? 'SIGUE ABIERTA' : cuadreResult(diff),
           };
         }),
-        methods: METHODS.map((m) => ({ label: METHOD_LABEL[m], amount: formatCop(totals.byMethod[m].amount), count: totals.byMethod[m].count })),
+        methods: shownMethods(totals.byMethod).map((m) => ({ label: METHOD_LABEL[m], amount: formatCop(totals.byMethod[m].amount), count: totals.byMethod[m].count })),
         sales: formatCop(totals.sales),
         collected: formatCop(totals.sales + totals.tips),
         tipOfSales: null,

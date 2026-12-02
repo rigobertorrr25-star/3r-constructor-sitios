@@ -1,7 +1,7 @@
 // El cierre completo del día en Excel (5 nov 2026, pedido de Rigoberto: «el documento lo quiero en Excel y que esté
 // todo bien organizado»). Una hoja por parte, con títulos, totales y la plata con formato de pesos.
 import ExcelJS from 'exceljs';
-import { METHOD_LABEL, METHODS } from './cash';
+import { METHOD_LABEL, shownMethods } from './cash';
 import { dayTotals, shiftDifference } from './cash-day';
 import { formatDateTime, formatTime } from './format';
 import type { DayReport } from './day-report';
@@ -148,7 +148,7 @@ export async function dayReportXlsx(r: DayReport): Promise<Buffer> {
     ...r.shifts.filter((s) => s.shift.countedCash !== null).map((s): [string, number] => [`Efectivo contado turno ${s.shift.dayNumber}`, s.shift.countedCash!]),
   ]);
   block('Ventas', [
-    ...METHODS.map((m): [string, number] => [`${METHOD_LABEL[m]} (${totals.byMethod[m].count} ${totals.byMethod[m].count === 1 ? 'pago' : 'pagos'})`, totals.byMethod[m].amount]),
+    ...shownMethods(totals.byMethod).map((m): [string, number] => [`${METHOD_LABEL[m]} (${totals.byMethod[m].count} ${totals.byMethod[m].count === 1 ? 'pago' : 'pagos'})`, totals.byMethod[m].amount]),
     ['Total cobrado (con propina)', totals.sales + totals.tips],
     ['− Propina', -totals.tips],
     ['= Venta', totals.sales, 'strong'],
@@ -190,7 +190,7 @@ export async function dayReportXlsx(r: DayReport): Promise<Buffer> {
     ['Desde', (s) => formatTime(s.shift.openedAt, tz)],
     ['Hasta', (s) => (s.shift.closedAt ? formatDateTime(s.shift.closedAt, tz) : 'Sigue abierta')],
     ['Base', (s) => s.shift.openingAmount, 'strong'],
-    ...METHODS.map((m): [string, (s: (typeof r.shifts)[number]) => number, 'money'] => [METHOD_LABEL[m], (s) => s.byMethod[m].amount, 'money']),
+    ...shownMethods(totals.byMethod).map((m): [string, (s: (typeof r.shifts)[number]) => number, 'money'] => [METHOD_LABEL[m], (s) => s.byMethod[m].amount, 'money']),
     ['Total cobrado (con propina)', (s) => s.sales + s.tips, 'money'],
     ['− Propina', (s) => -s.tips, 'money'],
     ['= Venta', (s) => s.sales, 'strong'],

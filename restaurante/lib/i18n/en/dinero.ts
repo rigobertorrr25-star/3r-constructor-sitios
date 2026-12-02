@@ -520,7 +520,7 @@ export const en: Record<string, string> = {
   'El hielo, el domicilio, un proveedor…': 'Ice, a delivery, a supplier…',
   'Anotado como salida de la caja.': 'Recorded as cash out.',
   'Anotar salida': 'Record cash out',
-  'Se cobró por transferencia o datáfono pero se marcó en efectivo': 'Paid by transfer or card but marked as cash',
+  'Se cobró por transferencia, Nequi, Bre-B o datáfono pero se marcó en efectivo': 'Paid by transfer, Nequi, Bre-B or card but marked as cash',
   'No hay cobros en efectivo en esta caja.': 'There are no cash payments in this shift.',
   'Busca el cobro, escoge cómo se pagó de verdad y cuánto (todo o una parte).': 'Find the payment, choose how it was really paid and how much (all or part).',
   Cita: 'Appointment',
@@ -599,7 +599,7 @@ export const en: Record<string, string> = {
   'Cambiar medio': 'Change method',
   'Listo: {n} cobros pasaron a efectivo.': 'Done: {n} payments moved to cash.',
   'No había cobros por datáfono ni transferencia ese día.': 'There were no card or transfer payments that day.',
-  '¿Pasar a efectivo todos los cobros por datáfono y transferencia de este día?': 'Move every card and transfer payment of this day to cash?',
+  '¿Pasar a efectivo todos los cobros por datáfono, transferencia, Nequi y Bre-B de este día?': 'Move every card, transfer, Nequi and Bre-B payment of this day to cash?',
   'Sí, pasar a efectivo': 'Yes, move to cash',
   'Pasar todo a efectivo': 'Move all to cash',
   'Efectivo de la venta': 'Cash from sales',
@@ -640,4 +640,6 @@ export const en: Record<string, string> = {
   'Se escribió mal la base, se agregó plata para vueltas…': 'The float was entered wrong, cash for change was added…',
   'Base de esta caja: {amount}': 'Float of this drawer: {amount}',
   'Si la base quedó mal escrita, corrígela aquí. Queda quién la cambió y el motivo.': 'If the float was entered wrong, correct it here. Who changed it and why is recorded.',
+  // Nequi y Bre-B (2 dic 2026)
+  'Transferencia, Nequi y Bre-B': 'Transfer, Nequi and Bre-B',
 };

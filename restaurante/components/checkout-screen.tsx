@@ -17,7 +17,7 @@ type View = Omit<Checkout, 'session' | 'payments'> & {
   payments: (Omit<Checkout['payments'][number], 'createdAt'> & { createdAt: string })[];
 };
 
-const METHOD_LABEL: Record<Method, string> = { cash: 'Efectivo', card: 'Datáfono', transfer: 'Transferencia' };
+const METHOD_LABEL: Record<Method, string> = { cash: 'Efectivo', card: 'Datáfono', transfer: 'Transferencia', nequi: 'Nequi', breb: 'Bre-B' };
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 const toInt = (value: string) => {
   const n = Number(value.replace(/[.\s$]/g, ''));

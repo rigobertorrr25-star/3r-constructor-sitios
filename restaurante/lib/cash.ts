@@ -10,10 +10,20 @@ import { createInvoice, voidInvoiceFor } from './invoices';
 import { can } from './permissions';
 import { AppError, audit, hasOrders, isUuid, releaseEmptySessions, requirePermission, type Actor } from './store';
 
-export const METHODS = ['cash', 'card', 'transfer'] as const;
+// Nequi y Bre-B son medios propios desde el 2 dic 2026 (pedido de Rigoberto): se cobran, se cuadran y salen en los
+// reportes aparte de la transferencia. Una cuenta se paga en varias partes, cada una con su medio (pago mixto).
+export const METHODS = ['cash', 'card', 'transfer', 'nequi', 'breb'] as const;
 export const isMethod = (v: string): v is Method => (METHODS as readonly string[]).includes(v);
 export type Method = (typeof METHODS)[number];
-export const METHOD_LABEL: Record<Method, string> = { cash: 'Efectivo', card: 'Datáfono', transfer: 'Transferencia' };
+export const METHOD_LABEL: Record<Method, string> = { cash: 'Efectivo', card: 'Datáfono', transfer: 'Transferencia', nequi: 'Nequi', breb: 'Bre-B' };
+/** Medios que no son efectivo y llegan a una cuenta (banco, Nequi, Bre-B) o al datáfono. */
+export const NON_CASH: readonly Method[] = METHODS.filter((m) => m !== 'cash');
+/** Medios que se muestran siempre; los demás solo si se usaron (para no llenar el papel de renglones en cero). */
+const ALWAYS_SHOWN: readonly Method[] = ['cash', 'card', 'transfer'];
+export const shownMethods = (byMethod: Record<Method, { count: number }>): Method[] =>
+  METHODS.filter((m) => ALWAYS_SHOWN.includes(m) || byMethod[m].count > 0);
+/** Propina cobrada por medios que no son efectivo (se entrega de la caja). */
+export const nonCashTip = (byMethod: Record<Method, { tip: number }>) => NON_CASH.reduce((s, m) => s + byMethod[m].tip, 0);
 
 const money = (n: number) => formatCop(n);
 
@@ -345,7 +355,7 @@ export async function loadShiftSummary(actor: Actor, shiftId: string): Promise<S
   const movementsOut = moves.filter((m) => m.kind === 'out').reduce((s, m) => s + m.amount, 0);
   const tips = METHODS.reduce((s, m) => s + byMethod[m].tip, 0);
   const expectedCash =
-    shift.openingAmount + byMethod.cash.amount - usd.pesos + (shift.tipsInDrawer ? byMethod.cash.tip : -(byMethod.card.tip + byMethod.transfer.tip)) + movementsIn - movementsOut;
+    shift.openingAmount + byMethod.cash.amount - usd.pesos + (shift.tipsInDrawer ? byMethod.cash.tip : -nonCashTip(byMethod)) + movementsIn - movementsOut;
   const tipToDeliver = shift.tipsInDrawer ? tips : 0;
   return {
     shift,
@@ -824,7 +834,7 @@ export async function openShiftCashPayments(actor: Actor): Promise<CashPayment[]
  */
 export async function moveCashPayment(actor: Actor, paymentId: string, input: { method: string; amount: number }) {
   requirePermission(actor, 'cash.operate');
-  if (input.method !== 'transfer' && input.method !== 'card') throw new AppError('INVALID', 'Elige transferencia o datáfono.');
+  if (!isMethod(input.method) || input.method === 'cash') throw new AppError('INVALID', 'Elige transferencia o datáfono.');
   const method = input.method;
   requireAmount(input.amount, 'Valor');
   if (!isUuid(paymentId)) throw new AppError('NOT_FOUND', 'No encontramos ese cobro.');

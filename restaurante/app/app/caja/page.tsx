@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { requireStaff } from '@/lib/auth';
-import { METHOD_LABEL, METHODS, drawerLeftByLastShift, getOpenShift, listShifts, openAccounts, openShiftCashPayments, shiftSummary, workMode } from '@/lib/cash';
+import { METHOD_LABEL, nonCashTip, shownMethods, drawerLeftByLastShift, getOpenShift, listShifts, openAccounts, openShiftCashPayments, shiftSummary, workMode } from '@/lib/cash';
 import { elapsedMinutes, formatCop, formatDateTime, formatElapsed } from '@/lib/format';
 import { AutoRefresh } from '@/components/auto-refresh';
 import { CloseShiftForm, CorrectOpeningForm, LossForm, MovementForm, OpenShiftForm, VoidLossButton } from '@/components/cash-forms';
@@ -56,6 +56,9 @@ export default async function CashPage() {
   ]);
   const s = summary!;
   const now = Date.now();
+  const bank = (['transfer', 'nequi', 'breb'] as const).filter((m) => m === 'transfer' || s.byMethod[m].count > 0);
+  const bankSales = bank.reduce((sum, m) => sum + s.byMethod[m].amount, 0);
+  const bankTip = bank.reduce((sum, m) => sum + s.byMethod[m].tip, 0);
   return (
     <div className="space-y-6">
       <AutoRefresh everyMs={15_000} />
@@ -92,7 +95,9 @@ export default async function CashPage() {
               ...(cashOnly
                 ? [t('Todo en efectivo.')]
                 : [
-                    `${t('Efectivo')}: ${formatCop(s.byMethod.cash.amount)} · ${t('Datáfono')}: ${formatCop(s.byMethod.card.amount)} · ${t('Transferencia')}: ${formatCop(s.byMethod.transfer.amount)}`,
+                    shownMethods(s.byMethod)
+                      .map((m) => `${t(METHOD_LABEL[m])}: ${formatCop(s.byMethod[m].amount)}`)
+                      .join(' · '),
                   ]),
             ]}
           />
@@ -105,21 +110,24 @@ export default async function CashPage() {
                 ? [t('La pagaron los clientes en efectivo: está en la caja.'), t('Se entrega toda a los meseros.')]
                 : [
                     `${t('Efectivo')}: ${formatCop(s.byMethod.cash.tip)} · ${t('ya está en la caja')}`,
-                    `${t('Datáfono')}: ${formatCop(s.byMethod.card.tip)} · ${t('se saca de la caja')}`,
-                    `${t('Transferencia')}: ${formatCop(s.byMethod.transfer.tip)} · ${t('se saca de la caja')}`,
+                    ...shownMethods(s.byMethod)
+                      .filter((m) => m !== 'cash')
+                      .map((m) => `${t(METHOD_LABEL[m])}: ${formatCop(s.byMethod[m].tip)} · ${t('se saca de la caja')}`),
                     t('Se entrega toda a los meseros.'),
                   ]
             }
           />
           {cashOnly ? null : (
+            // Nequi y Bre-B (2 dic 2026) llegan a una cuenta como la transferencia: van en el mismo cuadro, cada uno en su renglón.
             <Box
               tone="red"
-              title={t('Transferencia')}
-              value={formatCop(s.byMethod.transfer.amount)}
+              title={bank.length > 1 ? t('Transferencia, Nequi y Bre-B') : t('Transferencia')}
+              value={formatCop(bankSales)}
               lines={[
-                `${t('Total que llegó')}: ${formatCop(s.byMethod.transfer.amount + s.byMethod.transfer.tip)}`,
-                `− ${t('propina')}: ${formatCop(s.byMethod.transfer.tip)}`,
-                `= ${t('venta')}: ${formatCop(s.byMethod.transfer.amount)}`,
+                `${t('Total que llegó')}: ${formatCop(bankSales + bankTip)}`,
+                `− ${t('propina')}: ${formatCop(bankTip)}`,
+                `= ${t('venta')}: ${formatCop(bankSales)}`,
+                ...(bank.length > 1 ? bank.map((m) => `${t(METHOD_LABEL[m])}: ${formatCop(s.byMethod[m].amount + s.byMethod[m].tip)}`) : []),
                 t('Revisa que haya llegado a la cuenta.'),
               ]}
             />
@@ -138,8 +146,8 @@ export default async function CashPage() {
               s.movementsIn ? `+ ${t('entradas')} ${formatCop(s.movementsIn)}` : '',
               s.movementsOut ? `− ${t('salidas')} ${formatCop(s.movementsOut)}` : '',
               s.usd.pesos ? `− ${t('pagado en dólares')} ${formatCop(s.usd.pesos)}` : '',
-              !s.shift.tipsInDrawer && s.byMethod.card.tip + s.byMethod.transfer.tip
-                ? `− ${t('propina de datáfono y transferencia')} ${formatCop(s.byMethod.card.tip + s.byMethod.transfer.tip)}`
+              !s.shift.tipsInDrawer && nonCashTip(s.byMethod)
+                ? `− ${t('propina de datáfono y transferencia')} ${formatCop(nonCashTip(s.byMethod))}`
                 : '',
             ]
               .filter(Boolean)
@@ -154,11 +162,11 @@ export default async function CashPage() {
               <p className="font-semibold">
                 {t('Después de contar, saca la propina: {tip}', { tip: formatCop(s.tipToDeliver) })}
               </p>
-              {s.byMethod.card.tip + s.byMethod.transfer.tip ? (
+              {nonCashTip(s.byMethod) ? (
                 <p className="text-[13.5px] text-muted-foreground">
                   {t('Efectivo {cash} + datáfono y transferencia {other} (esta parte también sale de la caja).', {
                     cash: formatCop(s.byMethod.cash.tip),
-                    other: formatCop(s.byMethod.card.tip + s.byMethod.transfer.tip),
+                    other: formatCop(nonCashTip(s.byMethod)),
                   })}
                 </p>
               ) : null}

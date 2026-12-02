@@ -13,7 +13,7 @@ import { makeT, tr } from '@/lib/i18n';
 
 export const dynamic = 'force-dynamic';
 
-const METHOD: Record<string, string> = { cash: 'Efectivo', card: 'Datáfono', transfer: 'Transferencia' };
+const METHOD: Record<string, string> = { cash: 'Efectivo', card: 'Datáfono', transfer: 'Transferencia', nequi: 'Nequi', breb: 'Bre-B' };
 
 export default async function FinancePage({ searchParams }: { searchParams: Promise<{ periodo?: string; desde?: string; hasta?: string; sede?: string }> }) {
   const staff = await requireStaff('finance.view');
